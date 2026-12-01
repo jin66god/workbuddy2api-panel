@@ -2,6 +2,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -771,6 +772,15 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if d := time.Since(uploadStart); d >= slowUploadWarn {
 		log.Printf("WARN: [server] slow upload: 读完请求体用了 %s（%d 字节，ua=%q）——客户端上传慢，勿当成上游 TTFB 高",
 			d.Round(time.Millisecond), len(body), logfmt.ShortUA(r.UserAgent()))
+	}
+	// 入站必须是 JSON：畸形体（例如把整段 "POST /v2/chat HTTP/1.1..." 当 body）若原样
+	// 转给上游，只会拿回「invalid character 'P' looking for beginning of value」+ 11101，
+	// 从这句话看不出是谁发坏的。这里提前拦下并回 400，把开头片段带给客户端；BOM 先剥掉，
+	// 避免误伤带 BOM 的合法请求。
+	if trimmed := bytes.TrimSpace(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))); !json.Valid(trimmed) {
+		writeOpenAIError(w, http.StatusBadRequest, "invalid_request",
+			fmt.Sprintf("request body is not valid JSON; it starts with %q", logfmt.Truncate(string(trimmed), 48)))
+		return
 	}
 	var peek struct {
 		Stream bool   `json:"stream"`
