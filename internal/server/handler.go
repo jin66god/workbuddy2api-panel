@@ -856,6 +856,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// noPick 选号失败的成因拆解：池里有号却只回一句 no_healthy_account 时，得能从
 	// 响应本身看出是谁挡的（暂停 / 禁用 / 冷却 / 在途满 / 积分保底 / 本次已试过）。
 	var noPick pool.NoPick
+	// noPickFailed 本请求是否在选号处失败过。日志等错误码定稿后再打：选号失败最终
+	// 可能回 400 model_busy 或 503，在选号处就写死状态码会与响应不一致。
+	noPickFailed := false
 	// 14003 全池短冷却时的「请求内等一次」状态（issue #46）：
 	// busyWaited = 本请求已等过一次，最多只等一次，防止无限拖住客户端。
 	busyWaited := false
@@ -1141,7 +1144,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			// 成因拆解与模型级阻塞分开取：前者答「号为什么选不中」，后者答「模型是不是
 			// 被单独停牌」。两者同时成立时，hint 会各带一段，互不覆盖。
 			noPick = h.cfg.Pool.NoPickForRealm(bareModel, realm, tried)
-			h.logNoSelectable(realm, bareModel, modelBlock.Blocked, noPick)
+			noPickFailed = true
 			// 14003 模型后端间歇繁忙：全池该模型都进了 10s 短冷却时，先等一次
 			// 再重试整轮，而不是立刻 503。
 			//
@@ -1992,6 +1995,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			hint += "; "
 		}
 		hint += "no_pick{" + noPick.String() + "}"
+	}
+	if noPickFailed {
+		h.logNoSelectable(realm, bareModel, status, code, noPick)
 	}
 	writeOpenAIErrorHint(w, status, code, msg, hint)
 	st.status = status

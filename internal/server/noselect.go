@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -25,11 +26,14 @@ var (
 // why 由调用方按 pick 的判据顺序算好（pool.NoPickForRealm）：这条日志的价值全在
 // 「是哪一类把号挡完的」——只报 total/healthy 仍然得靠人去猜，而 /status 上这些号
 // 看起来全都正常。
-func (h *Handler) logNoSelectable(realm, model string, modelBlocked bool, why pool.NoPick) {
+// 打点时机是「最终错误码定稿之后」：选号失败不等于最终回 503——全池该模型繁忙时可能
+// 回 400 model_busy，被封号潮暂停时回 upstream_restriction_wave。在选号处就地打日志，
+// 文案里的状态码会与客户端实际收到的响应不一致。
+func (h *Handler) logNoSelectable(realm, model string, status int, code string, why pool.NoPick) {
 	if h.cfg.Pool == nil {
 		return
 	}
-	key := realm + "\x00" + model + "\x00" + why.String()
+	key := fmt.Sprintf("%s\x00%s\x00%d\x00%s\x00%s", realm, model, status, code, why.String())
 	now := time.Now()
 	noSelectMu.Lock()
 	if last, ok := noSelectLast[key]; ok && now.Sub(last) < noSelectLogInterval {
@@ -42,6 +46,6 @@ func (h *Handler) logNoSelectable(realm, model string, modelBlocked bool, why po
 	noSelectLast[key] = now
 	noSelectMu.Unlock()
 
-	log.Printf("WARN: [pool] no selectable account realm=%q model=%q no_pick{%s} model_blocked=%v —— 该域本请求快速失败（503）；healthy>0 说明还有别的闸门（策略/快过期收敛）挡住了候选",
-		realm, model, why.String(), modelBlocked)
+	log.Printf("WARN: [pool] no selectable account realm=%q model=%q no_pick{%s} —— 该域本请求最终返回 %d %s；按上面的计数定位是哪道闸门挡住了候选",
+		realm, model, why.String(), status, code)
 }
