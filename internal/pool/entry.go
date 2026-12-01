@@ -69,8 +69,8 @@ type ExpiryBucket struct {
 
 // Status 单个账号对外暴露的状态（脱敏）。
 type Status struct {
-	UID          string `json:"uid"`
-	Nickname     string `json:"nickname,omitempty"`
+	UID      string `json:"uid"`
+	Nickname string `json:"nickname,omitempty"`
 	// Credits 当前**可用**积分量：禁用账号一律为 0（封号后余额是最后一次成功
 	// 刷新的冻结快照，把死钱算进可用额度会让面板合计与路由判断全部基于死数据）。
 	Credits int64 `json:"credits"`
@@ -102,6 +102,11 @@ type Status struct {
 	// Realm 账号域（cn/global，auth.Realm() 计算值；含 global.enabled 开关闸）。
 	// 供面板/状态接口按域分组展示。
 	Realm string `json:"realm,omitempty"`
+	// Domain 凭证签发主机（auth 文件里的 domain 原值，如 www.codebuddy.cn /
+	// www.workbuddy.cn / www.workbuddy.ai）。
+	// 为什么单独给：同一 realm 下可以有多个签发方，服务端清退是按签发方整批扫的，
+	// 只按 realm 分组看不出「哪一批没了」，出事时要靠这个字段 join auths 与状态。
+	Domain string `json:"domain,omitempty"`
 	// Enterprise 企业版账号（auth.EnterpriseID 非空，计算值不落盘）。
 	// 企业版无个人成长体系（签到/成长任务/连登/旅行/夜猫子 上游均拒），
 	// 面板据此隐藏对应按钮；选号、保活、额度展示不受影响。

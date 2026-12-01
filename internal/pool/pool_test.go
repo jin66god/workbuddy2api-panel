@@ -2109,3 +2109,22 @@ func TestExpiringSubsetStillUsesCostTier(t *testing.T) {
 		}
 	}
 }
+
+// TestStatusExposesDomain 同一 realm 下可以有多个凭证签发方，服务端按签发方整批清退时，
+// 只按 realm 分组看不出「哪一批没了」，domain 必须原值透出供分组。
+func TestStatusExposesDomain(t *testing.T) {
+	p := New("")
+	p.Add(&auth.Auth{UID: "u1", Domain: "www.codebuddy.cn"})
+	st, ok := p.Status("u1")
+	if !ok || st.Domain != "www.codebuddy.cn" {
+		t.Fatalf("Domain=%q want www.codebuddy.cn", st.Domain)
+	}
+	b, _ := json.Marshal(st)
+	var wire map[string]any
+	if err := json.Unmarshal(b, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire["domain"] != "www.codebuddy.cn" {
+		t.Fatalf("JSON 字段 domain 缺失或值不对: %s", b)
+	}
+}

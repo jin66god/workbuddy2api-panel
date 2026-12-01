@@ -674,6 +674,7 @@ func (p *Pool) List() []Status {
 	}
 	return out
 }
+
 // activeCredits 返回对外报告的积分量：**禁用账号一律为 0**。
 //
 // /status 的语义是「当前可用量」，而账号被封后余额停在最后一次成功刷新的冻结快照
@@ -698,6 +699,7 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 		// 普通软冷却（无模型级表）/硬冷却不产生台账（零回归）。
 		RateLimitedModels:        p.rateLimitedModelsLocked(e, now),
 		Realm:                    e.a.Realm(),
+		Domain:                   e.a.DomainValue(),
 		Enterprise:               e.a.IsEnterprise(),
 		APIKey:                   e.a.IsAPIKey(),
 		Nickname:                 e.a.Nickname,
