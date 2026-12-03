@@ -12,6 +12,7 @@
 package safefile
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -109,6 +110,11 @@ func syncDir(dir string) {
 	_ = d.Close()
 }
 
+// StripBOM 去掉 UTF-8 BOM 前缀。Windows 记事本「UTF-8 带 BOM」保存的 JSON 会让
+// json.Unmarshal 直接报 invalid character '\ufeff'；在读取边界剥掉，比每个调用方
+// 各自处理便宜。
+func StripBOM(b []byte) []byte { return bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF}) }
+
 // ReadWithBackup 读 path；内容为空、或 valid 判定为损坏时回退到 path.bak。
 //
 // valid 用于识别「长度正确但内容已损坏」（全 0 填充的 JSON 就是这种情况），传 nil
@@ -121,12 +127,20 @@ func ReadWithBackup(path string, valid func([]byte) bool) (raw []byte, usedBacku
 		return valid == nil || valid(b)
 	}
 	raw, err = os.ReadFile(path)
+	// BOM 在校验前剥掉：带 BOM 的合法 JSON 会被 valid（json.Valid/Unmarshal）判成损坏，
+	// 误触发 .bak 回退——回退后读到的是旧内容，用户看到的是「保存了但没生效」。
+	if err == nil {
+		raw = StripBOM(raw)
+	}
 	if err == nil && ok(raw) {
 		return raw, false, nil
 	}
 	primaryErr := err
-	if alt, aerr := os.ReadFile(path + BackupSuffix); aerr == nil && ok(alt) {
-		return alt, true, nil
+	if alt, aerr := os.ReadFile(path + BackupSuffix); aerr == nil {
+		alt = StripBOM(alt)
+		if ok(alt) {
+			return alt, true, nil
+		}
 	}
 	if primaryErr != nil {
 		return nil, false, primaryErr

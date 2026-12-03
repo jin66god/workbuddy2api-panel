@@ -14,6 +14,7 @@ import (
 
 	"github.com/linguo2625469/workbuddy2api-panel/internal/pool"
 	"github.com/linguo2625469/workbuddy2api-panel/internal/prompt"
+	"github.com/linguo2625469/workbuddy2api-panel/internal/safefile"
 )
 
 // Config 顶层配置。
@@ -444,6 +445,9 @@ func Load(path string) (*Config, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read config: %w", err)
 		}
+		// 记事本「UTF-8 带 BOM」保存的 config.json 会让 Unmarshal 报
+		// invalid character '\ufeff'，看起来像配置损坏；在读取边界剥掉。
+		raw = safefile.StripBOM(raw)
 		if _, err := ParseConfigInto(raw, c); err != nil {
 			return nil, err
 		}
@@ -458,6 +462,9 @@ func Load(path string) (*Config, error) {
 // ParseConfigInto 把 JSON 覆盖到 c 上并 normalize（不做 env、不读文件）。
 // 面板保存配置走这条路径：与 Load 完全同一套解析/校验逻辑，避免两处漂移。
 func ParseConfigInto(raw []byte, c *Config) (*Config, error) {
+	// 解析边界统一剥 BOM（双保险）：Load 与面板保存都已剥，但 ParseConfig 还有其它
+	// 调用方（示例文件校验、测试、将来的导入入口），在这里兜住才不会漏。
+	raw = safefile.StripBOM(raw)
 	if err := json.Unmarshal(raw, c); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
