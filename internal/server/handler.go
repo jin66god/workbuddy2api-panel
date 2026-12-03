@@ -1990,7 +1990,16 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 成因拆解（本地调度事实）：有号却选不到时，把各类计数直接塞进 gateway_hint ——
 	// 用户不必登服务器翻日志就知道该等冷却、恢复暂停、提并发还是调积分保底。
 	// 只挂在本地选号失败上：带上游原文的错误（token/内容/参数）与「号选不中」无关。
-	if code == "no_healthy_account" && noPick.Total > 0 {
+	// 全池在途占满：账号是好的，只是每个号都跑满了 pool.max_in_flight。
+	// 此时回 503 no_healthy_account 等于告诉客户端「服务挂了」，下游会盲目重试并把
+	// 槽位压得更满；改成 429 + Retry-After（标准「过载，稍后重试」语义）。
+	// Retry-After 固定 5s：名额随请求收尾释放，无法预估空出时间；持续撞满说明并发上限偏小。
+	if code == "no_healthy_account" && onlyInFlightFull(noPick) {
+		status, code = http.StatusTooManyRequests, "pool_busy"
+		msg = "all accounts are busy with in-flight requests; retry after a short wait"
+		w.Header().Set("Retry-After", strconv.Itoa(poolBusyRetryAfterSec))
+	}
+	if (code == "no_healthy_account" || code == "pool_busy") && noPick.Total > 0 {
 		if hint != "" {
 			hint += "; "
 		}
@@ -2483,6 +2492,17 @@ func hasImagePart(body []byte) bool {
 		}
 	}
 	return false
+}
+
+// poolBusyRetryAfterSec 全池在途占满时的 Retry-After（秒）。固定值：名额随请求收尾
+// 释放、无法预估；5s 与 upstream_busy 的缺省口径一致，够一次对话收尾。
+const poolBusyRetryAfterSec = 5
+
+// onlyInFlightFull 本域账号只是「在途名额占满」，没有别的拦路成因。
+// tried 不计入：本轮试过的号同样是「正在忙」，不该把结论拉回 no_healthy_account。
+func onlyInFlightFull(n pool.NoPick) bool {
+	return n.InFlightFull > 0 && n.Healthy == 0 && n.Cooling == 0 &&
+		n.Paused == 0 && n.Disabled == 0 && n.Floor == 0
 }
 
 // noHealthyHint 选号失败（no_healthy_account）的 gateway_hint。

@@ -46,6 +46,11 @@ func (h *Handler) logNoSelectable(realm, model string, status int, code string, 
 	noSelectLast[key] = now
 	noSelectMu.Unlock()
 
-	log.Printf("WARN: [pool] no selectable account realm=%q model=%q no_pick{%s} —— 该域本请求最终返回 %d %s；按上面的计数定位是哪道闸门挡住了候选",
-		realm, model, why.String(), status, code)
+	tail := ""
+	if onlyInFlightFull(why) {
+		// healthy=0 与 in_flight_full=N 并排出现时，读者会以为账号出事。
+		tail = "（全池在途占满，账号本身没有故障）"
+	}
+	log.Printf("WARN: [pool] no selectable account realm=%q model=%q no_pick{%s} —— 该域本请求最终返回 %d %s%s；按上面的计数定位是哪道闸门挡住了候选",
+		realm, model, why.String(), status, code, tail)
 }
