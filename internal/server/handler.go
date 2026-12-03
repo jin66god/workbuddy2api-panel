@@ -1085,7 +1085,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		// 一个常量槽，所有会话在同一槽里互相驱逐。bindKey 为内容派生键，对话级。
 		convID = bindKey
 	}
-	chatMeta := upstream.ChatMeta{ConversationID: convID}
+	chatMeta := upstream.ChatMeta{ConversationID: convID, ConvSource: bindKey}
 	if v := r.Header.Get("X-Conversation-Request-ID"); v != "" {
 		chatMeta.ConversationRequestID = v
 	} else if turnKey != "" && bindKey != "" {

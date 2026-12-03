@@ -26,12 +26,12 @@ func captureClient(got *http.Header) *Client {
 	}
 }
 
-// TestClientIdentityRealmIsolation 桌面端 X-Client-* 三头必须按 realm 隔离：
-// 国内号每条出站都带，国际号一个都不发。
+// TestClientIdentityRealmIsolation 桌面端 X-Client-* 三头两侧都发，只有产品段按
+// realm 分叉：国内 `WorkBuddy`，国际 `workbuddy-ai`（打包期改写的小写 slug）。
 //
-// 为什么必须按 realm 分：两侧分发包不同（国际版停在 5.9.4，没有这层注入），
-// 把国内的形态套上去等于给国际链路加一层官方不存在的指纹；而国内只对齐版本号
-// 不发三头则是「5.11.3 UA + 旧头集」——官方客户端不会出现的组合。
+// 旧口径是「国际号一个都不发」，理由建立在版本上（当时国际版停在 5.9.4、包内没有
+// proxy-env2 的出站头注入）。国际版升到 5.11.7 后前提消失：真机 339 条首方 flow
+// 里 280 条带三头、取值恒为 `5.11.7 / windows / workbuddy-ai`。
 func TestClientIdentityRealmIsolation(t *testing.T) {
 	paths := map[string]func(c *Client, a *auth.Auth) error{
 		"common": func(c *Client, a *auth.Auth) error {
@@ -88,10 +88,14 @@ func TestClientIdentityRealmIsolation(t *testing.T) {
 		if err := run(cg, gl); err != nil {
 			t.Fatalf("%s(global): %v", name, err)
 		}
-		for _, h := range []string{"X-Client-Version", "X-Client-Platform", "X-Client-Product"} {
-			if v := gg.Get(h); v != "" {
-				t.Errorf("%s(global): %s = %q，国际链路不发这个头", name, h, v)
-			}
+		if v := gg.Get("X-Client-Version"); v != defaultGlobalClientVersion {
+			t.Errorf("%s(global): X-Client-Version = %q want %q", name, v, defaultGlobalClientVersion)
+		}
+		if v := gg.Get("X-Client-Platform"); v != "windows" {
+			t.Errorf("%s(global): X-Client-Platform = %q want windows", name, v)
+		}
+		if v := gg.Get("X-Client-Product"); v != defaultClientIdentityProductGlobal {
+			t.Errorf("%s(global): X-Client-Product = %q want %q", name, v, defaultClientIdentityProductGlobal)
 		}
 	}
 }
