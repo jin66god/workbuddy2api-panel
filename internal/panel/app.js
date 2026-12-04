@@ -2403,7 +2403,7 @@ function reattachQueueView() {
 
 function fmtTok(n) {
   n = Number(n || 0);
-  if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+  if (n >= 1e9) return trimFixed((n / 1e9).toFixed(2)) + 'B';
   if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
   if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
   return String(n);
@@ -2483,6 +2483,7 @@ function usRow(name, sub, a, mid, withPerf, nameHtml) {
     '<td class="num">' + fmtTok(a.requests) + '</td>' +
     '<td class="num">' + (a.errors ? '<span style="color:var(--warn)">' + fmtTok(a.errors) + '</span>' : '—') + '</td>' +
     '<td class="num">' + fmtTok(a.prompt_tokens) + '</td>' +
+    '<td class="num">' + cacheCell(a.cache_hit_tokens, a.cache_miss_tokens) + '</td>' +
     '<td class="num">' + fmtTok(a.completion_tokens) + '</td>' +
     '<td class="num">' + fmtTok(a.total_tokens) +
       usMixBar(a.prompt_tokens, a.completion_tokens, a.total_tokens) + '</td>' +
@@ -2497,9 +2498,9 @@ function usRow(name, sub, a, mid, withPerf, nameHtml) {
    账号 / 模型 / 域三张表此前各自占一个 box，页面纵向拉得很长且表头结构几乎一样。
    现在合成一个 box：表头由维度定义生成，行渲染复用 usRow，切换零请求。 */
 const US_DIMS = {
-  account: { key: 'by_account', title: '账号', withRealm: true, withPerf: true, span: 10 },
-  model: { key: 'by_model', title: '模型', withRealm: false, withPerf: false, span: 7 },
-  realm: { key: 'by_realm', title: 'realm', withRealm: false, withPerf: false, span: 7 },
+  account: { key: 'by_account', title: '账号', withRealm: true, withPerf: true, span: 11 },
+  model: { key: 'by_model', title: '模型', withRealm: false, withPerf: false, span: 8 },
+  realm: { key: 'by_realm', title: 'realm', withRealm: false, withPerf: false, span: 8 },
 };
 
 // usSortRows 按当前排序字段降序（默认合计 Token，最大者最相关）。
@@ -2519,7 +2520,7 @@ function usDimHead(dim) {
   return '<tr><th class="mark" aria-hidden="true"></th><th>' + esc(m.title) + '</th>' +
     (m.withRealm ? '<th>域</th>' : '') +
     '<th class="num">请求</th><th class="num">失败</th>' +
-    '<th class="num">Prompt</th><th class="num">Completion</th><th class="num">合计</th>' +
+    '<th class="num">Prompt</th><th class="num">缓存</th><th class="num">Completion</th><th class="num">合计</th>' +
     (m.withPerf ? '<th class="num">均延迟</th><th class="num">均速率</th>' : '') +
     '</tr>';
 }
@@ -2581,6 +2582,19 @@ function cacheRateCell(hit, miss) {
   return '<span style="color:' + color + '" title="命中 ' + fmtTok(h) + ' / 未命中 ' + fmtTok(m) + ' tok">' + txt + '</span>';
 }
 
+/* cacheCell 用量明细表的「缓存」列：上排命中率（同 cacheRateCell 的健康度分档），
+   下排命中 token 绝对值。命中率脱离绝对量看不出规模，两个数必须同格；
+   没有观测样本时整格 —，不要用 0% 冒充「一次都没命中」。 */
+function cacheCell(hit, miss) {
+  const h = Number(hit || 0), m = Number(miss || 0), total = h + m;
+  if (!total) return '<span class="muted">—</span>';
+  const pct = h / total * 100;
+  const color = pct >= 90 ? 'var(--ok)' : (pct >= 80 ? 'var(--warn)' : 'var(--bad)');
+  return '<span style="color:' + color + '" title="命中 ' + fmtTok(h) + ' / 未命中 ' + fmtTok(m) + ' tok">' +
+    trimFixed(pct.toFixed(1)) + '%</span>' +
+    '<div class="note">命中 ' + fmtTok(h) + '</div>';
+}
+
 function renderCreditDim() {
   const d = usageData || {};
   $('usCreditHead').innerHTML = usCreditHead(usCreditDim);
@@ -2630,17 +2644,28 @@ function renderUsage(d) {
   const reqs = Number(t.requests || 0);
   const errs = Number(t.errors || 0);
   const okRate = reqs ? (reqs - errs) / reqs * 100 : null;
+  // 前缀缓存：命中 token 与命中率。没有缓存观测的历史（升级前 / 上游不回字段）
+  // 显示 —，不要用 0 与 0% 伪造「一次都没命中」。
+  const cacheHit = Number(t.cache_hit_tokens || 0);
+  const cacheMiss = Number(t.cache_miss_tokens || 0);
+  const cacheTotal = cacheHit + cacheMiss;
   // 构成条要的是合法 CSS 宽度，usPct 在无样本时返回 "—"，不能直接拼进 style。
   const pctW = (part) => total ? Math.max(0, Math.min(100, Number(part || 0) / total * 100)).toFixed(2) + '%' : '0%';
-  // 六张卡：主指标用强调色，completion 用成功色（与图表里的绿柱呼应），
+  // 七张卡：主指标用强调色，completion 用成功色（与图表里的绿柱呼应），
   // 失败/延迟只在有值时上语义色——全绿全黄的仪表盘等于没有重点。
   $('usStats').innerHTML =
     usKpi(fmtTok(reqs), '请求数', 'c-accent',
       errs ? '其中失败 ' + errs + ' 次' : '全部成功') +
+    // 7 列后单卡约 155px，'prompt x% · completion y%' 会被省略号截断；
+    // completion 占比在下一张卡里已有，这里只留 prompt 占比。
     usKpi(fmtTok(total), '总 token', 'c-accent',
-      'prompt ' + usPct(pt, total) + ' · completion ' + usPct(ct, total),
+      'prompt ' + usPct(pt, total),
       '<div class="kbar"><i style="width:' + pctW(pt) + ';background:var(--accent)"></i>' +
       '<i style="width:' + pctW(ct) + ';background:var(--ok)"></i></div>') +
+    // 缓存：命中的 prompt token 绝对值 + 命中率。与总 token / prompt 同排，
+    // 因为「这 567M prompt 里有多少是复用命中」必须挨着看才有意义。
+    usKpi(cacheTotal ? fmtTok(cacheHit) : '—', '缓存', 'c-accent',
+      cacheTotal ? '命中率 ' + cacheRateText(cacheHit, cacheMiss) : '无缓存样本') +
     usKpi(fmtTok(pt), 'prompt', 'c-soft', '占比 ' + usPct(pt, total)) +
     usKpi(fmtTok(ct), 'completion', 'c-ok', '占比 ' + usPct(ct, total)) +
     usKpi(String(errs), '失败尝试', errs ? 'c-warn' : 'c-mute',
@@ -3956,8 +3981,14 @@ function renderLive(d) {
   }
   if (empty) empty.style.display = rows.length ? 'none' : '';
   if (note) {
-    note.textContent = '数据 ' + (d.age_sec ?? 0) + ' 秒前拉取' + (d.cached ? '（缓存）' : '') +
-      '；轮询间隔不低于后端缓存 ' + (d.ttl_sec || 45) + ' 秒。';
+    // 状态挪进标题栏后只保留「多久前更新」这一个读数，完整口径放 title：
+    // 一整句说明夹在标题与列表之间会把层级切断，也没人每次去读第二句。
+    const age = d.age_sec ?? 0;
+    const ttl = d.ttl_sec || 45;
+    note.className = 'note live';
+    note.textContent = (d.cached ? '缓存 · ' : '') + age + ' 秒前更新';
+    note.title = '数据 ' + age + ' 秒前拉取' + (d.cached ? '（命中服务端缓存）' : '') +
+      '；轮询间隔不低于后端缓存 ' + ttl + ' 秒，刷太快只会拿到同一份数据。';
   }
   if (!rows.length) { list.innerHTML = ''; return; }
 
@@ -4001,7 +4032,12 @@ async function loadLive(force) {
     liveTTL = d.ttl_sec || liveTTL;
     renderLive(d);
   } catch (e) {
-    if ($('liveNote')) $('liveNote').textContent = '实时任务读取失败：' + ((e && e.message) || e);
+    if ($('liveNote')) {
+      const n = $('liveNote');
+      n.className = 'note live err';
+      n.textContent = '更新失败';
+      n.title = '实时任务读取失败：' + ((e && e.message) || e);
+    }
   } finally {
     liveLoading = false;
   }

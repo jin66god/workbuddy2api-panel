@@ -280,6 +280,11 @@ label.fld > .hint { display: block; font-size: 11.5px; color: var(--ink-3); marg
 .box > header h3 .hint { font-size: 11.5px; font-weight: 400; color: var(--ink-3); margin-left: 6px; }
 .box > header .grow { flex: 1; }
 .box > header .note { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+.box > header .note.err { color: var(--bad); }
+/* 实时任务的新鲜度：前置 6px 状态灯，让它一眼是「状态」而不是混在控件里的文字 */
+.box > header .note.live::before { content: ""; display: inline-block; width: 6px; height: 6px;
+  border-radius: 50%; background: var(--ok); margin-right: 6px; vertical-align: 1px; }
+.box > header .note.live.err::before { background: var(--bad); }
 /* 面板块头部的下拉/输入按内容取宽：全局 input/select 是 width:100%（配置表单要整行），
    在 header 里会把标题挤成两行、把"近 3 天"这类短选项拉成一整条。 */
 .box > header select, .box > header input { width: auto; }
@@ -488,10 +493,10 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
      这一页一屏要放下「两组 KPI + 图表 + 三张表」，所以视觉语言比账号池更轻：
      卡片用左侧色轨区分语义，数字用等宽体对齐，分隔靠留白而不是更多边框。 */
   /* KPI 卡：左侧 3px 色轨是唯一的重色，数值大、标签小，扫一眼就能读出量级。 */
-  .kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+  .kpis { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 10px; padding: 14px 17px 2px; }
   .kpis.k4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  @media (max-width: 1180px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 1180px) { .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
   @media (max-width: 700px) { .kpis, .kpis.k4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .kpi {
     position: relative; min-width: 0; overflow: hidden;
@@ -887,6 +892,7 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
         <header id="liveHead">
           <h3>实时任务 <span class="hint" id="liveSummary"></span></h3>
           <span class="grow"></span>
+          <span class="note" id="liveNote"></span>
           <label class="sel-note" title="每次轮询向每个启用账号查一次任务表（只读）">自动刷新
             <select id="liveEvery">
               <option value="0">关</option>
@@ -897,7 +903,6 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
           </label>
           <button class="xs" id="btnLiveReload">立即刷新</button>
         </header>
-        <div class="state" id="liveNote">进页面自动拉取所有账号的成长任务进度；服务端按 45 秒缓存，刷新太快只会拿到同一份数据。</div>
         <div class="tc-empty" id="liveEmpty" style="display:none">
           <div class="t">还没有数据</div>
           <div class="d">点「立即刷新」拉一次。</div>
