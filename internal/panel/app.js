@@ -345,6 +345,11 @@ $('btnKey').onclick = async () => {
   } catch (e) { $('keyErr').hidden = false; }
 };
 $('keyInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnKey').click(); });
+// 输入框包在 <form> 里：不拦 submit 的话回车会触发浏览器原生提交（整页刷新），
+// 把刚输入的密钥和正在加载的面板状态一起丢掉。内联 onsubmit 会被严格 CSP 拦掉，
+// 所以统一在 app.js 里拦截。
+const keyForm = $('keyInput').form;
+if (keyForm) keyForm.addEventListener('submit', e => e.preventDefault());
 
 /* ── 路由 ─────────────────────────────────────────────────────────── */
 /* 积分包明细共享缓存：「积分构成」视图与首页「积分到期提醒」卡片共用同一份

@@ -767,6 +767,91 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 	return st
 }
 
+// 认证状态枚举。把散落在 disabled/reason/sessionDeadFails 里的认证状态归一，
+// 监控、面板、告警共用同一判据——不要在别处再解析 reason 文案。
+const (
+	AuthStateOK          = "ok"
+	AuthStateReauth      = "reauth"       // 已禁用且重登能救（session/token 类原因）
+	AuthStateRestricted  = "restricted"   // 已禁用且重登无用（上游封禁/风控）
+	AuthStateDisabled    = "disabled"     // 已禁用但原因不属上面两类（人工禁用等）
+	AuthStateSessionDead = "session_dead" // 尚未禁用，已累计 401/12153
+)
+
+// authStateOf 单个账号的认证状态（调用方必须已持有锁或独占 entry）。
+func authStateOf(e *entry) string {
+	if e.disabled {
+		r := strings.ToLower(e.reason)
+		switch {
+		case strings.Contains(r, "11140"),
+			strings.Contains(r, "restricted"),
+			strings.Contains(r, "unusual activity"),
+			strings.Contains(r, "violat"),
+			strings.Contains(r, "风控"),
+			strings.Contains(r, "违规"),
+			strings.Contains(r, "封禁"):
+			return AuthStateRestricted
+		case strings.Contains(r, "session"),
+			strings.Contains(r, "refresh"),
+			strings.Contains(r, "登录"),
+			strings.Contains(r, "token"),
+			strings.Contains(r, "授权"):
+			return AuthStateReauth
+		default:
+			return AuthStateDisabled
+		}
+	}
+	if e.sessionDeadFails > 0 {
+		return AuthStateSessionDead
+	}
+	return AuthStateOK
+}
+
+// AuthSummary 认证债务快照（/healthz 与 /healthz/auth 共用）。
+//
+// 口径刻意分开，避免一个数字混掉两类完全不同的处置：
+//   - reauth_required：已禁用且重登能救（仅 session/token 类原因）
+//   - restricted：已禁用且重登无用（上游封禁/风控）
+//   - session_dead：尚未禁用、已累计 401/12153（下一次可能就进 reauth）
+//   - zero_credit / low_credit：额度分层观测（low = 0 < credits < 50）
+type AuthSummary struct {
+	ReauthRequired int   `json:"reauth_required"`
+	Restricted     int   `json:"restricted"`
+	Disabled       int   `json:"disabled"`
+	SessionDead    int   `json:"session_dead"`
+	ZeroCredit     int   `json:"zero_credit"`
+	LowCredit      int   `json:"low_credit"`
+	CreditFloor    int64 `json:"credit_floor"`
+}
+
+// AuthSummary 现算，不另存计数器（账号量级只有几十，遍历成本可忽略）。
+func (p *Pool) AuthSummary() AuthSummary {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	out := AuthSummary{CreditFloor: p.creditFloor}
+	for _, e := range p.byUID {
+		switch authStateOf(e) {
+		case AuthStateReauth:
+			out.ReauthRequired++
+		case AuthStateRestricted:
+			out.Restricted++
+		case AuthStateDisabled:
+			out.Disabled++
+		}
+		if e.disabled {
+			continue
+		}
+		if e.sessionDeadFails > 0 {
+			out.SessionDead++
+		}
+		if e.credits <= 0 {
+			out.ZeroCredit++
+		} else if e.credits < 50 {
+			out.LowCredit++
+		}
+	}
+	return out
+}
+
 // modelCostsStatusLocked 收集账号的有效成本台账行（P1-anti-monopoly 可观测性）。
 // 仅 modelCostTTL 内的观测进台账（过期/零值跳过，与选号读取侧同口径）；
 // 模型名稳定排序。调用方必须已持有锁。

@@ -216,6 +216,8 @@ func NewHandler(cfg Config) *Handler {
 	h.mux.HandleFunc("GET /v1/capacity", h.withAuth(h.capacity))
 	h.mux.HandleFunc("GET /status", h.withAuth(h.status))
 	h.mux.HandleFunc("GET /healthz", h.healthz)
+	// 认证债务探针：独立状态码给监控直接用，不必依赖 JSON path。
+	h.mux.HandleFunc("GET /healthz/auth", h.healthzAuth)
 	if cfg.Panel != nil {
 		h.mux.Handle("/panel/", cfg.Panel) // /panel → /panel/ 由 ServeMux 自动重定向
 	}
@@ -292,6 +294,7 @@ func (h *Handler) healthz(w http.ResponseWriter, r *http.Request) {
 		"cn":     h.cfg.Pool.ServableForRealm("cn"),
 		"global": h.cfg.Pool.ServableForRealm("global"),
 	}
+	auth := h.cfg.Pool.AuthSummary()
 	// 恒无鉴权（负载均衡/编排探活只需 2xx/503 语义），身份靠 service 字段 + X-Service 头双保险。
 	w.Header().Set("X-Service", ServiceName)
 	writeJSON(w, status, map[string]any{
@@ -299,6 +302,39 @@ func (h *Handler) healthz(w http.ResponseWriter, r *http.Request) {
 		"total":          total,
 		"service":        ServiceName,
 		"realm_servable": realmServable,
+		// 认证债务：把「重登能救 / 封禁救不了 / 正在累计 12153」拆开，监控与面板同源。
+		"reauth_required": auth.ReauthRequired,
+		"restricted":      auth.Restricted,
+		"disabled":        auth.Disabled,
+		"session_dead":    auth.SessionDead,
+		// 额度分层观测：0 分号本来就被 credit_floor 跳过，透出来才知道「为什么没选它」。
+		"zero_credit":  auth.ZeroCredit,
+		"low_credit":   auth.LowCredit,
+		"credit_floor": auth.CreditFloor,
+	})
+}
+
+// healthzAuth 认证债务独立探针：有「重登能救」或「封禁」的号就 503。
+// session_dead / zero_credit 刻意不计失败——那些号现在还能用，把它变成 7×24
+// 红灯会淹掉真正的「已死待重登」。
+func (h *Handler) healthzAuth(w http.ResponseWriter, r *http.Request) {
+	auth := h.cfg.Pool.AuthSummary()
+	status := http.StatusOK
+	if auth.ReauthRequired > 0 || auth.Restricted > 0 {
+		status = http.StatusServiceUnavailable
+	}
+	w.Header().Set("X-Service", ServiceName)
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, status, map[string]any{
+		"service":         ServiceName,
+		"ok":              status == http.StatusOK,
+		"reauth_required": auth.ReauthRequired,
+		"restricted":      auth.Restricted,
+		"disabled":        auth.Disabled,
+		"session_dead":    auth.SessionDead,
+		"zero_credit":     auth.ZeroCredit,
+		"low_credit":      auth.LowCredit,
+		"credit_floor":    auth.CreditFloor,
 	})
 }
 
@@ -1673,6 +1709,10 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				// 客户端自己断开时上游只是被动跟随，别把断流记成上游故障（日志归因）：
 				// 这条 WARN 会顶掉真正的上游断流，让「错误汇总」失去信噪比。
 				upstream.WithClientGoneFn(func() bool { return r.Context().Err() != nil }))
+			// 末帧 usage 缺失 + 见过工具调用分片 = 上游把流剪在 usage 之前结束，
+			// 客户端拿到的参数可能半截。状态码仍是 200（可见语义不动），但记账
+			// 不能记 success，否则这类失败在面板里永远是 0。
+			_, hasUsage := stats.Tokens()
 			switch {
 			case upstream.IsEmptyStreamError(sErr):
 				// 上游 200 但空流（0 有效帧）：StreamHint 已写 error 帧 + [DONE]
@@ -1696,15 +1736,32 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				log.Printf("WARN: [server] stream acct=%s model=%s: upstream error frame kind=%s payload=%s",
 					logfmt.Label(acct.UID, acct.Nickname), bareModel, kind, logfmt.Truncate(errFrame, 200))
 			case sErr != nil:
-				// 客户端写失败（断连）：上游帧无恙，账号健康——账号侧照常记成功
-				// （与 default 同语义），请求日志归为 Interrupted（人已走，未完成）。
-				st.outcome = reqlog.OutcomeInterrupted
-				st.phase = phaseStreaming // 上游帧已开始透传，客户端中途离开
-				h.cfg.Pool.NoteSuccess(acct.UID)
-				h.cfg.Pool.BlockModelClear(acct.UID, bareModel)
-				if bindKey != "" && h.cfg.Session != nil {
-					h.cfg.Session.Bind(bindKey, acct.UID)
+				// sErr 同时承载「写客户端失败」与「读上游失败」两种来源，不能一律
+				// 当成客户端走了。先看 r.Context()：客户端确实断开时，上游帧无恙，
+				// 账号健康，照常记成功并续绑；客户端还在时上游半途断流，是上游/出口
+				// 的问题——记 502 观测并打 WARN，既不记 success，也不把会话绑到一个
+				// 刚断流的号上（中途断流无法可靠归因到账号，不罚号）。
+				if r.Context().Err() != nil {
+					st.outcome = reqlog.OutcomeInterrupted
+					st.phase = phaseStreaming // 上游帧已开始透传，客户端中途离开
+					h.cfg.Pool.NoteSuccess(acct.UID)
+					h.cfg.Pool.BlockModelClear(acct.UID, bareModel)
+					if bindKey != "" && h.cfg.Session != nil {
+						h.cfg.Session.Bind(bindKey, acct.UID)
+					}
+				} else {
+					st.status = http.StatusBadGateway
+					st.outcome = reqlog.OutcomeStreamError
+					log.Printf("WARN: [server] stream acct=%s model=%s: 上游在 200 之后中断（客户端未断开）: %v",
+						logfmt.Label(acct.UID, acct.Nickname), bareModel, sErr)
 				}
+			case stats.ToolCalls() > 0 && !hasUsage && usageRequested(body):
+				// 工具调用分片发完就结束、末帧 usage 始终没到：客户端拿着半截
+				// JSON 参数只能拒跑，这一回合实际没跑成。状态码保持 200（发出去
+				// 的字节一个不动），只把 outcome 收敛成 interrupted 并留一行 WARN。
+				st.outcome = reqlog.OutcomeInterrupted
+				log.Printf("WARN: [server] stream acct=%s model=%s: 工具调用流在末帧 usage 前结束（finish=%q，客户端拿到的参数可能半截）",
+					logfmt.Label(acct.UID, acct.Nickname), bareModel, stats.FinishReason())
 			default:
 				// 真成功：这一跳读完且上游没有报错，才记成功并让粘性跟上。
 				st.outcome = reqlog.OutcomeSuccess
@@ -2401,6 +2458,20 @@ func (h *Handler) applyErrorPolicy(uid string, kind upstream.ErrKind, body, mode
 // ---------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------
+
+// usageRequested 报告客户端是否期望末帧 usage：网关在 body 没带 stream_options
+// 时会自动补 {include_usage:true}（payload.go），所以只有显式 false 才算不要。
+func usageRequested(body []byte) bool {
+	var v struct {
+		StreamOptions *struct {
+			IncludeUsage *bool `json:"include_usage"`
+		} `json:"stream_options"`
+	}
+	if json.Unmarshal(body, &v) != nil || v.StreamOptions == nil || v.StreamOptions.IncludeUsage == nil {
+		return true
+	}
+	return *v.StreamOptions.IncludeUsage
+}
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	raw, _ := json.Marshal(v)
