@@ -1088,8 +1088,15 @@ func New() *Client {
 		// /v2/plugin/auth/token/refresh 也已验证 workbuddy.cn 同构（空 refreshToken
 		// 返回同样的 code=10001），故 token 刷新不会因换域失效。
 		// 需要回退时把 cn.chat_base 填 https://copilot.tencent.com 即可。
-		ChatBaseCN:    "https://www.workbuddy.cn",
-		BillingBaseCN: "https://www.codebuddy.cn",
+		ChatBaseCN: "https://www.workbuddy.cn",
+		// BillingBaseCN 与对话域保持一致：CN 侧全部 billing / growth / activity
+		// （checkin-activity-status、get-user-resource-*、/activity/growth/* 等）
+		// 官方客户端都打 www.workbuddy.cn。旧值 www.codebuddy.cn 是 CodeBuddy CLI
+		// 时代口径，用 workbuddy.cn 签发的 access token 去请求会被 APISIX 网关
+		// 直接回 `401 Authorization Required`（HTML，无业务信封），表现为
+		// 「chat 正常、签到/余额 401、账号仍显示可用」。需要退回旧口径时用
+		// cn.billing_base 显式覆盖。
+		BillingBaseCN: "https://www.workbuddy.cn",
 		WebBaseCN:     "https://www.workbuddy.cn",
 		// GlobalEnabled 缺省 true（与 config global.enabled 缺省 true 一致；纯 CN 部署行为不变：
 		// CN 账号恒判 cn，global base 只在 realm=global 的账号上被使用）。

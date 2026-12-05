@@ -194,7 +194,9 @@ type Config struct {
 		// 回退时用它填这个键（/v2/chat/completions、/v3/config、token refresh 均同构）。
 		ChatBase string `json:"chat_base"`
 		// BillingBase 国内版积分 / 成长任务上游 base 覆盖；空 = 回落内置默认
-		// https://www.codebuddy.cn（BillingBaseCN）。装配期写入 up.BillingBaseCN。
+		// https://www.workbuddy.cn（BillingBaseCN，与对话域一致）。装配期写入
+		// up.BillingBaseCN；需要退回 CodeBuddy CLI 时代口径时填
+		// https://www.codebuddy.cn。
 		BillingBase string `json:"billing_base"`
 	} `json:"cn"`
 

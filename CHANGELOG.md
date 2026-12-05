@@ -1,12 +1,25 @@
+## v1.28.2（2026-12-05）
+
+### 修复
+
+- **国内版积分 / 任务默认域改为 `www.workbuddy.cn`**：此前对话走 `workbuddy.cn`，
+  积分、签到、成长任务却仍打旧的 `codebuddy.cn`。用 `workbuddy.cn` 签发的 access
+  token 请求 `codebuddy.cn` 的 billing 端点会被 APISIX 网关直接回
+  `401 Authorization Required`（HTML，无业务信封），表现为「chat 正常、签到/余额
+  401、账号仍显示可用」，并连带每轮余额刷新都去试一次已失效的 refresh token、刷屏
+  「refresh token 已失效但 access token 仍有效」。现在 CN 侧 billing / growth /
+  activity 与对话域保持一致；需要退回旧口径时仍可用 `cn.billing_base` 显式覆盖。
+  面板「CN 积分 / 任务 base」的默认值提示已同步。
+
 ## v1.28.1（2026-12-05）
 
 ### 修复
 
-- **上游在 200 之后断流不再记成「客户端中断」**：流式响应头已发出后上游把连接剪断时，
+- **服务端在 200 之后断流不再记成「客户端中断」**：流式响应头已发出后服务端把连接剪断时，
   此前一律记 `interrupted`、给该账号记成功并把会话绑到它身上——失败归因失真，还会让
   后续轮次继续钉在刚断流的链路上。现在先看请求上下文：客户端确实断开才记 `interrupted`；
   客户端还在时记 502 观测并打 WARN，不记成功、不罚号、不续绑粘性。
-- **工具调用流缺末帧 usage 不再记成功**：上游把 `tool_calls` 分片发完就结束、末帧 usage
+- **工具调用流缺末帧 usage 不再记成功**：服务端把 `tool_calls` 分片发完就结束、末帧 usage
   始终没到时，客户端拿到的是半截 JSON 参数，但此前仍记 `success`，这类失败在成功率里
   完全看不见。现在按「见过工具调用分片 + 没有 usage + 客户端未显式关闭 include_usage」
   归为 `interrupted` 并留一行 WARN；状态码与已发出的字节不变。

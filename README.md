@@ -500,7 +500,7 @@ curl -s http://localhost:7863/v1/search/messages \
 | `upstream.idle_timeout_seconds` | `300` | 聊天流中空闲上限（活跃续命，静默断流） |
 | `upstream.user_agent` | 空 | 出站 User-Agent 覆盖（空 = 按账号身份自动：CN `WorkBuddy/5.11.3` + CLI `2.176.0` · global `workbuddy-ai/5.11.7` + CLI `2.176.0`）。官网「使用端」列按出站 UA 服务端归因 |
 | `cn.chat_base` | `https://www.workbuddy.cn` | 国内版对话 / 模型目录 base 覆盖（空 = 内置默认；需重启） |
-| `cn.billing_base` | `https://www.codebuddy.cn` | 国内版积分 / 成长任务 base 覆盖（空 = 内置默认；需重启） |
+| `cn.billing_base` | `https://www.workbuddy.cn` | 国内版积分 / 成长任务 base 覆盖（空 = 内置默认；与对话域一致。退回旧口径填 `https://www.codebuddy.cn`；需重启） |
 | `global.chat_base` | 空 | 国际版对话 / 模型目录 base 覆盖（空 = 按账号 domain 选官方主机；需重启） |
 | `global.billing_base` | 空 | 国际版积分 / 成长任务 base 覆盖（空 = 同 chat base 口径；需重启） |
 | `features.sanitize_blacklist_fingerprints` | `true` | 出站请求体黑名单指纹脱敏 |
