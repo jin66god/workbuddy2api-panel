@@ -1545,9 +1545,14 @@ function startAddLogin() {
 function stopPoll() { if (loginTimer) { clearInterval(loginTimer); loginTimer = null; } }
 async function pollLogin() {
   if (!loginState) return;
+  const st = loginState; // 固定本次请求的 state：登录完成/关闭后，迟到的响应必须忽略
   try {
-    const r = await api('login/poll?state=' + encodeURIComponent(loginState));
+    const r = await api('login/poll?state=' + encodeURIComponent(st));
+    // 成功响应会先删掉后端 state；若此时另有一个在途 poll 晚到，后端回 404
+    // 「unknown or expired state」，不能让它把已显示的成功结果覆盖成红色错误。
+    if (loginState !== st) return;
     if (r.done) {
+      loginState = null; // 先作废：迟到的 poll 从这一行起全部走上面的提前返回
       stopPoll();
       $('addReady').hidden = true;
       $('addDone').hidden = false;
@@ -1563,6 +1568,7 @@ async function pollLogin() {
       $('addErr').textContent = (r.message || '登录被上游拒绝') + '（code ' + r.code + '，请处理后重新发起）';
     }
   } catch (e) {
+    if (loginState !== st) return; // 已成功/已关闭：忽略迟到的 404，不覆盖成功态
     stopPoll();
     $('addReady').hidden = true;
     $('addErr').hidden = false;

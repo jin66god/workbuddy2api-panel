@@ -1811,3 +1811,25 @@ func TestCfgRealmBaseFields(t *testing.T) {
 		}
 	}
 }
+
+// TestLoginPollIgnoresLateResponse 登录成功或关闭弹窗后，迟到的 poll 响应不能覆盖结果。
+//
+// 回归背景：后端 /panel/api/login/poll 在取到 token 后会删除 state；前端 3 秒一次的
+// 轮询若有一个请求在途，它会在成功后返回 404「unknown or expired state」，旧代码在
+// catch 里无条件把成功提示换成红色错误——用户看到「已添加 xx」下面紧跟一条红字。
+func TestLoginPollIgnoresLateResponse(t *testing.T) {
+	src, err := os.ReadFile("app.js")
+	if err != nil {
+		t.Fatalf("read app.js: %v", err)
+	}
+	s := string(src)
+	if !strings.Contains(s, "const st = loginState;") {
+		t.Error("pollLogin 必须固定本次请求的 state")
+	}
+	if n := strings.Count(s, "if (loginState !== st) return;"); n < 2 {
+		t.Errorf("pollLogin 的成功与错误分支都要忽略迟到响应，实际守卫 %d 处", n)
+	}
+	if !strings.Contains(s, "loginState = null; // 先作废") {
+		t.Error("done 分支必须先作废 loginState，否则在途 poll 仍可能回写错误态")
+	}
+}

@@ -444,7 +444,7 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
 }
 /* 授权链接二维码：手机/异地添加时链接经 IM 转发常被截断，扫码更可靠。恒白底以保证深色主题可扫。 */
 .addqr { display: flex; justify-content: center; margin: 4px 0 10px; }
-.addqr svg { background: #fff; padding: 8px; border-radius: 8px; }
+.addqr svg { background: #fff; padding: 8px; box-sizing: content-box; border-radius: 8px; }
 .state { font-size: 13px; color: var(--ink-2); display: flex; align-items: center; gap: 8px; }
 .state.ok { color: var(--ok); } .state.err { color: var(--bad); }
 .dots::after { content: "…"; animation: blink 1.2s steps(4) infinite; }
