@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/linguo2625469/workbuddy2api-panel/internal/loginsite"
 )
 
 // TestLoginHTTPDisablesH2 登录 client 必须真正禁 h2 并带分阶段超时。
@@ -53,7 +55,7 @@ func TestLoginJSONRetriesTransportOnly(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, status, err := doJSON(http.MethodPost, srv.URL, "", strings.NewReader(`{}`), "")
+	_, status, err := doJSON(http.MethodPost, srv.URL, nil, strings.NewReader(`{}`), loginsite.Default())
 	if err == nil {
 		t.Fatal("连接被断开时必须返回错误")
 	}
@@ -72,7 +74,7 @@ func TestLoginJSONRetriesTransportOnly(t *testing.T) {
 	}))
 	defer srv2.Close()
 
-	_, status, err = doJSON(http.MethodPost, srv2.URL, "", strings.NewReader(`{}`), "")
+	_, status, err = doJSON(http.MethodPost, srv2.URL, nil, strings.NewReader(`{}`), loginsite.Default())
 	if err == nil || status != http.StatusBadRequest {
 		t.Fatalf("status=%d err=%v，want 400 + error", status, err)
 	}

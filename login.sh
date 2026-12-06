@@ -28,8 +28,8 @@ echo "  WorkBuddy OAuth 登录"
 echo "============================================================"
 echo ""
 
-# 站点选择（官方域表）：--site=cn|intl|workbuddy；--realm=global 保留为兼容写法
-# （映射到旧桌面端 workbuddy.ai，与升级前语义一致）。
+# 站点选择（官方域表）：--site=cn|intl；workbuddy 是 intl 的兼容别名，--realm=global
+# 保留为兼容写法（映射到国际版 workbuddy.ai，与升级前语义一致）。
 SITE="cn"
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -42,13 +42,13 @@ while [[ $# -gt 0 ]]; do
         --realm=*)
             [[ "${1#*=}" == "global" ]] && SITE="workbuddy"; shift ;;
         -h|--help)
-            echo "用法: ./login.sh [--site=cn|intl|workbuddy] [--realm=cn|global]"
-            echo "  cn        国内站（copilot.tencent.com / codebuddy.cn）"
-            echo "  intl      官方国际站（www.codebuddy.ai）"
-            echo "  workbuddy 旧桌面端国际版（www.workbuddy.ai）"
+            echo "用法: ./login.sh [--site=cn|intl] [--realm=cn|global]"
+            echo "  cn        国内版（登录页 www.workbuddy.cn）"
+            echo "  intl      国际版（www.workbuddy.ai）"
+            echo "  workbuddy 兼容别名，等同 intl"
             exit 0 ;;
         *)
-            echo "未知参数: $1（可用 --site=cn|intl|workbuddy）"
+            echo "未知参数: $1（可用 --site=cn|intl）"
             exit 1 ;;
     esac
 done
@@ -107,7 +107,7 @@ fi
 EXPIRES_AT=$(( $(date +%s) + EXPIRES_IN ))
 
 # ─── 签到（仅 CN 站点：POST codebuddy.cn/v2/billing/meter/daily-checkin，幂等不阻塞）───
-# 国际站/旧版对 CN 签到端点一律 400（不属于同一计费体系），故只在 site=cn 时发起。
+# 国际版对 CN 签到端点一律 400（不属于同一计费体系），故只在 site=cn 时发起。
 # OAuth 返回字段一律通过环境变量传入 Python，并用带引号 heredoc：
 # 昵称/domain/token 等值可含引号或换行，拼进 Python 源码会造成注入。
 if [[ "$SITE" == "cn" ]]; then

@@ -7,7 +7,7 @@ import (
 	"github.com/linguo2625469/workbuddy2api-panel/internal/loginsite"
 )
 
-// TestParseSiteArgs --site 三站点、--realm 兼容映射、非法值报错。
+// TestParseSiteArgs --site 两站点、workbuddy 旧别名、--realm 兼容映射、非法值报错。
 func TestParseSiteArgs(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -17,13 +17,13 @@ func TestParseSiteArgs(t *testing.T) {
 		wantRest []string
 		wantErr  bool
 	}{
-		{"intl", []string{"--site=intl", "url"}, loginsite.SiteIntl, loginsite.BaseOfficial, []string{"url"}, false},
-		{"workbuddy", []string{"--site", "workbuddy", "poll"}, loginsite.SiteWorkBuddy, loginsite.BaseWorkBuddy, []string{"poll"}, false},
+		{"intl", []string{"--site=intl", "url"}, loginsite.SiteIntl, loginsite.BaseWorkBuddy, []string{"url"}, false},
+		{"workbuddy-alias", []string{"--site", "workbuddy", "poll"}, loginsite.SiteIntl, loginsite.BaseWorkBuddy, []string{"poll"}, false},
 		{"cn-default", []string{"url"}, loginsite.SiteCN, "https://copilot.tencent.com", []string{"url"}, false},
-		// 老脚本只传 realm=global → 旧桌面端（语义不变）。
-		{"realm-global", []string{"--realm=global", "url"}, loginsite.SiteWorkBuddy, loginsite.BaseWorkBuddy, []string{"url"}, false},
+		// 老脚本只传 realm=global → 国际版（workbuddy.ai，语义不变）。
+		{"realm-global", []string{"--realm=global", "url"}, loginsite.SiteIntl, loginsite.BaseWorkBuddy, []string{"url"}, false},
 		// --site 显式优先，同时消化 --realm。
-		{"site-wins", []string{"--realm=global", "--site=intl", "url"}, loginsite.SiteIntl, loginsite.BaseOfficial, []string{"url"}, false},
+		{"site-wins", []string{"--realm=global", "--site=cn", "url"}, loginsite.SiteCN, "https://copilot.tencent.com", []string{"url"}, false},
 		{"invalid", []string{"--site=tokyo", "url"}, "", "", nil, true},
 		{"missing", []string{"--site"}, "", "", nil, true},
 	}
@@ -49,14 +49,17 @@ func TestParseSiteArgs(t *testing.T) {
 	}
 }
 
-// TestSiteRealmConsistency intl 与 workbuddy 同属 global realm，但主机必须不同。
+// TestSiteRealmConsistency intl 与旧别名 workbuddy 必须收敛到同一个 workbuddy.ai 站点。
 func TestSiteRealmConsistency(t *testing.T) {
 	intl := loginsite.For(loginsite.SiteIntl)
 	wb := loginsite.For(loginsite.SiteWorkBuddy)
 	if intl.Realm != "global" || wb.Realm != "global" {
 		t.Errorf("intl/workbuddy realm: %s/%s want global", intl.Realm, wb.Realm)
 	}
-	if intl.API == wb.API {
-		t.Errorf("intl 与 workbuddy 的 API 不应相同: %s", intl.API)
+	if intl.API != wb.API || intl.ID != wb.ID {
+		t.Errorf("intl 与 workbuddy 应指向同一站点: %+v / %+v", intl, wb)
+	}
+	if intl.API != loginsite.BaseWorkBuddy {
+		t.Errorf("intl API=%s want %s", intl.API, loginsite.BaseWorkBuddy)
 	}
 }

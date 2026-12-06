@@ -29,14 +29,10 @@ import (
 )
 
 const (
-	upstreamBaseCN     = "https://copilot.tencent.com"
-	upstreamBaseGlobal = loginsite.BaseWorkBuddy
 	// 登录链路 UA / version 与站点表统一来自 internal/loginsite（面板与 cmd/login
 	// 共用，避免「面板能登、CLI 不能登」的分叉）。chat 侧 UA 另按账号身份分档。
-	clientVersion       = loginsite.ClientVersion
-	clientUA            = loginsite.ClientUA
-	originRefererCN     = "https://www.workbuddy.cn"
-	originRefererGlobal = loginsite.BaseWorkBuddy
+	clientVersion = loginsite.ClientVersion
+	clientUA      = loginsite.ClientUA
 )
 
 // loginDeviceNonce 官方 ww_device_nonce 的来源（桌面端设备指纹 SDK）。本仓无该
@@ -45,10 +41,28 @@ func loginDeviceNonce() string {
 	return strings.TrimSpace(os.Getenv("CODEBUDDY_LOGIN_DEVICE_NONCE"))
 }
 
+// loginDeviceToken 设备风控 token（X-Device-Token），用于 auth/state 的出站头。
+//
+// 真机该头由客户端 qimei 组件本地生成后加密上报，不是能从 machineId 推导的
+// 东西。取不到就不发——伪造一个假 token 比缺这个头更容易被判定为非客户端。
+// 取值来源：CODEBUDDY_LOGIN_DEVICE_TOKEN，或 CODEBUDDY_LOGIN_DEVICE_TOKEN_FILE
+// 指向的文件（宿主从桌面端落盘处导出）。
+func loginDeviceToken() string {
+	if v := strings.TrimSpace(os.Getenv("CODEBUDDY_LOGIN_DEVICE_TOKEN")); v != "" {
+		return v
+	}
+	if p := strings.TrimSpace(os.Getenv("CODEBUDDY_LOGIN_DEVICE_TOKEN_FILE")); p != "" {
+		if b, err := os.ReadFile(p); err == nil {
+			return strings.TrimSpace(string(b))
+		}
+	}
+	return ""
+}
+
 // decorateAuthURL 补官方 version 参数（保留旧签名供测试/调用；站点相关口径请直接
 // 用 loginsite.DecorateAuthURL）。
 func decorateAuthURL(raw string) string {
-	return loginsite.DecorateAuthURL(raw, loginsite.SiteCN, "")
+	return loginsite.DecorateAuthURL(raw, loginsite.Default(), "", "")
 }
 
 // loginEndpointsFor 按站点返回设备授权三端点 + Origin（官方域表唯一来源）。
@@ -56,7 +70,7 @@ func loginEndpointsFor(s loginsite.Site) (state, token, account, origin string) 
 	return s.Endpoints()
 }
 
-// loginEndpoints 兼容旧签名：按 realm 选站点（global → 旧桌面端 workbuddy.ai）。
+// loginEndpoints 兼容旧签名：按 realm 选站点（global → 国际版 workbuddy.ai）。
 func loginEndpoints(realm string) (state, token, account, origin string) {
 	return loginEndpointsFor(loginsite.ForRealm(realm))
 }
@@ -95,13 +109,31 @@ var loginHTTP = &http.Client{
 // 的传输层失败重试（已拿到响应的业务错误立即返回，避免拖慢 3s 一轮的轮询）。
 const loginAttempts = 2
 
-func commonHeaders(req *http.Request, origin string) {
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/plain, */*")
-	req.Header.Set("X-Requested-With", "XMLHttpRequest")
-	req.Header.Set("Origin", origin)
-	req.Header.Set("Referer", origin+"/")
-	req.Header.Set("User-Agent", clientUA)
+// commonHeaders 设备码端点的公共头族（真机形态，见 loginsite.Site.EndpointHeaders）。
+func commonHeaders(req *http.Request, site loginsite.Site) {
+	applyHeaders(req, site.EndpointHeaders())
+}
+
+func applyHeaders(req *http.Request, h map[string]string) {
+	for k, v := range h {
+		req.Header.Set(k, v)
+	}
+}
+
+// stateHeaders POST auth/state：带 x-domain、x-custom-channel-id、四个 x-no-* 与
+// 可选的 x-device-token。
+func stateHeaders(site loginsite.Site, deviceToken string) map[string]string {
+	return site.HeadersForState(deviceToken)
+}
+
+// tokenHeaders GET auth/token：真机唯一不带 x-domain 的端点。
+func tokenHeaders(site loginsite.Site) map[string]string {
+	return site.HeadersForToken()
+}
+
+// accountHeaders GET login/account：带 x-domain 与 Authorization。
+func accountHeaders(site loginsite.Site, accessToken string) map[string]string {
+	return site.HeadersForAccount(accessToken)
 }
 
 // validUID 校验上游返回的 uid 是否可安全用于拼文件名。
@@ -140,11 +172,12 @@ func (e *loginEnvelopeError) Error() string {
 	return fmt.Sprintf("code=%d msg=%s", e.Code, e.Msg)
 }
 
-// doJSON 发一次 JSON 请求并解信封。origin 为 Origin/Referer 基础域（随站点切）。
+// doJSON 发一次 JSON 请求并解信封。extra 是端点差异头（state 的 x-domain /
+// x-no-*、account 的 Authorization 等），会覆盖公共头里的同名项。
 //
 // body 先整体读入内存再重放：登录链路的 body 都很小（"{}" / refreshToken），
 // 读一次换来「传输层失败可重试」；已拿到响应（status != 0）一律不重试。
-func doJSON(method, fullURL, bearer string, body io.Reader, origin string) (json.RawMessage, int, error) {
+func doJSON(method, fullURL string, extra map[string]string, body io.Reader, site loginsite.Site) (json.RawMessage, int, error) {
 	var payload []byte
 	if body != nil {
 		payload, _ = io.ReadAll(io.LimitReader(body, 1<<20))
@@ -154,7 +187,7 @@ func doJSON(method, fullURL, bearer string, body io.Reader, origin string) (json
 		if attempt > 0 {
 			time.Sleep(time.Duration(attempt) * 400 * time.Millisecond)
 		}
-		data, status, err := doJSONOnce(method, fullURL, bearer, payload, origin)
+		data, status, err := doJSONOnce(method, fullURL, extra, payload, site)
 		if err == nil {
 			return data, status, nil
 		}
@@ -167,7 +200,7 @@ func doJSON(method, fullURL, bearer string, body io.Reader, origin string) (json
 }
 
 // doJSONOnce 单次尝试（不做重试）。
-func doJSONOnce(method, fullURL, bearer string, payload []byte, origin string) (json.RawMessage, int, error) {
+func doJSONOnce(method, fullURL string, extra map[string]string, payload []byte, site loginsite.Site) (json.RawMessage, int, error) {
 	var rdr io.Reader
 	if payload != nil {
 		rdr = bytes.NewReader(payload)
@@ -176,10 +209,8 @@ func doJSONOnce(method, fullURL, bearer string, payload []byte, origin string) (
 	if err != nil {
 		return nil, 0, err
 	}
-	commonHeaders(req, origin)
-	if bearer != "" {
-		req.Header.Set("Authorization", "Bearer "+bearer)
-	}
+	commonHeaders(req, site)
+	applyHeaders(req, extra)
 	resp, err := loginHTTP.Do(req)
 	if err != nil {
 		return nil, 0, err
@@ -201,7 +232,7 @@ func doJSONOnce(method, fullURL, bearer string, payload []byte, origin string) (
 
 // loginStart 发起设备授权：POST auth/state 拿授权 URL。
 // body 可带 {"site":"cn"|"intl"|"workbuddy"}（官方域表，缺省 cn）；兼容老前端
-// {"realm":"global"} → 旧桌面端 workbuddy.ai（零回归）。state 会话记站点，
+// {"realm":"global"} → 国际版 workbuddy.ai（零回归）。state 会话记站点，
 // poll 用同一站点取 token/落盘。
 func (p *Panel) loginStart(w http.ResponseWriter, r *http.Request) {
 	site := loginsite.Default()
@@ -218,8 +249,10 @@ func (p *Panel) loginStart(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	epState, _, _, origin := loginEndpointsFor(site)
-	data, status, err := doJSON(http.MethodPost, epState, "", bytes.NewReader([]byte("{}")), origin)
+	epState, _, _, _ := loginEndpointsFor(site)
+	// auth/state 是加号的第一个出站：真机带 x-domain + x-custom-channel-id +
+	// 四个 x-no-*，以及取到才发的 x-device-token。
+	data, status, err := doJSON(http.MethodPost, epState, stateHeaders(site, loginDeviceToken()), bytes.NewReader([]byte("{}")), site)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, fmt.Sprintf("auth state (upstream %d): %v", status, err))
 		return
@@ -232,8 +265,8 @@ func (p *Panel) loginStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, "auth state: missing state or authUrl")
 		return
 	}
-	// 对齐官方 CLI：授权链接补 version（workbuddy 平台再加设备 nonce）。
-	st.AuthURL = loginsite.DecorateAuthURL(st.AuthURL, site.ID, loginDeviceNonce())
+	// 对齐官方桌面端：授权链接补 version + loginSessionId（workbuddy 域再加设备 nonce）。
+	st.AuthURL = loginsite.DecorateAuthURL(st.AuthURL, site, loginDeviceNonce(), loginsite.NewLoginSessionID())
 	p.loginMu.Lock()
 	// 顺手回收过期会话，防"开弹窗走开"的 state 滞留。
 	for s, sess := range p.logins {
@@ -265,13 +298,13 @@ func (p *Panel) loginPoll(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(sess.site) == "" {
 		site = loginsite.ForRealm(sess.realm) // 旧会话（升级前发起）按 realm 回落
 	}
-	_, epToken, epAcct, origin := loginEndpointsFor(site)
+	_, epToken, epAcct, _ := loginEndpointsFor(site)
 
 	// auth/token 是权威登录状态端点。官方码表语义：
 	//   11217（RetryFetchToken）→ 还没登完，继续轮询；
 	//   12005/11212/11216（席位满/许可证过期/试用到期）→ 终态，立刻把上游 msg
 	//   抛给前端并停轮询（官方 SignLicenseError 行为），不再空转到 TTL。
-	tokRaw, _, err := doJSON(http.MethodGet, epToken+state, "", nil, origin)
+	tokRaw, _, err := doJSON(http.MethodGet, epToken+state, tokenHeaders(site), nil, site)
 	if err != nil {
 		var envErr *loginEnvelopeError
 		if errors.As(err, &envErr) && loginsite.CodeFatal(envErr.Code) {
@@ -308,7 +341,7 @@ func (p *Panel) loginPoll(w http.ResponseWriter, r *http.Request) {
 		EnterpriseID string `json:"enterpriseId"`
 		Nickname     string `json:"nickname"`
 	}
-	if acctRaw, _, err := doJSON(http.MethodGet, epAcct+state, tok.AccessToken, nil, origin); err == nil {
+	if acctRaw, _, err := doJSON(http.MethodGet, epAcct+state, accountHeaders(site, tok.AccessToken), nil, site); err == nil {
 		_ = json.Unmarshal(acctRaw, &acct)
 	}
 	if acct.UID == "" {

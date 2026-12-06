@@ -1,3 +1,17 @@
+## v1.28.3（2026-12-06）
+
+### 修复
+
+- **添加账号的授权链接改为桌面端口径，登录站点收敛为国内版 / 国际版两个**：此前
+  `auth/state` 固定发 `platform=CLI`，国内版拿到的是 `copilot.tencent.com/login`
+  旧 CLI 登录页，国际版也缺桌面端参数。现在国内版发 `platform=workbuddy`，返回
+  `www.workbuddy.cn/login`，并补 `version=5.11.3` 与 `loginSessionId`；国际版发
+  `platform=workbuddy-ai`，返回 `www.workbuddy.ai/login`，补 `version=5.11.7`。
+  设备码三端点同步桌面端头族（`X-Domain` / `X-Product` / `X-Custom-Channel-Id` /
+  `x-no-*`，RPC 族 UA）；`auth/token` 按真机不带 `X-Domain`，`login/account` 带 Bearer。
+  登录弹窗只保留「国内版（workbuddy.cn）」「国际版（workbuddy.ai）」两项，
+  旧 `site=workbuddy` 作为国际版别名继续兼容；`login.sh` / `cmd/login` 同口径。
+
 ## v1.28.2（2026-12-05）
 
 ### 修复

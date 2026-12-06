@@ -58,7 +58,7 @@ WorkBuddy2API 是一个自托管的 **OpenAI 兼容反向代理网关**：通过
 
 | 能力 | 说明 |
 |---|---|
-| 🔑 **OAuth 一键登录** | 支持国内站 / 国际站（codebuddy.ai）/ 旧桌面端（workbuddy.ai）三个登录站点，设备授权流程自动落盘凭证并热加载进池 |
+| 🔑 **OAuth 一键登录** | 支持国内版（workbuddy.cn）/ 国际版（workbuddy.ai）两个登录站点，设备授权流程自动落盘凭证并热加载进池 |
 | 🔄 **多账号池** | 快过期积分优先（硬优先）+ 成本分层 + 加权随机 / 轮询 / 顺序耗尽，Top-5 候选 + 防惊群 |
 | 💾 **写放大受控** | 调度游标只在停机时落盘：选号不再触发 `state.json` 重写（此前有流量时每 5 秒一次 fsync），重启仍续上轮询位置 |
 | 🛡️ **熔断与冷却** | 429 软冷却 600s 起指数退避（封顶 `soft_rate_max`）、404 固定 60s 短冷却、402 硬冷却至次日 04:00、连续失败熔断、在途租约限流 |
@@ -394,27 +394,25 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o credit ./cmd/credit
 
 打开 `http://127.0.0.1:7863/panel/`，点右上角「**添加账号**」：先选登录站点，面板展示授权链接 → 浏览器完成登录 → 自动检测并落盘凭证 → **热加载进池（无需重启）**，顺带完成首次签到（仅国内站）。
 
-三个站点的区别：
+两个登录站点的区别：
 
-| 站点 | 上游主机 | 说明 |
+| 站点 | 登录页 | 说明 |
 |---|---|---|
-| `cn` 国内版 | 对话 `www.workbuddy.cn`；登录 `copilot.tencent.com`（Origin `codebuddy.cn`） | 默认；签到、成长任务、连登体系均在此站点。对话主域取官方桌面端 endpoint，`copilot` 是备选入口，可用 `cn.chat_base` 回退 |
-| `intl` 国际站 | `www.codebuddy.ai` | 官方 CLI 国际站；登录后自动注册地区、激活、领试用额度，不发起 CN 签到 |
-| `workbuddy` 国际旧版 | `www.workbuddy.ai` | 旧桌面端国际版；与 `intl` 同后端但 **token 只在签发域可用** |
+| `cn` 国内版 | `www.workbuddy.cn/login` | 默认；签到、成长任务、连登体系均在此站点。对话与计费主域同为 `www.workbuddy.cn` |
+| `intl` 国际版 | `www.workbuddy.ai/login` | 登录后自动注册地区、激活、领试用额度，不发起 CN 签到 |
 
 > 网关按凭据里的 `domain` 自动选择国际域主机（`*.codebuddy.ai` → codebuddy.ai，`*.workbuddy.ai` → workbuddy.ai），不需要手工配 `global.chat_base`。已有账号的凭据不受影响。
 
 **方式 B：命令行脚本（仅 Linux / macOS，依赖 bash + python3）**
 
 ```bash
-./login.sh                       # 默认国内站
-./login.sh --site=intl           # 官方国际站（www.codebuddy.ai）
-./login.sh --site=workbuddy      # 旧桌面端国际版（www.workbuddy.ai）
-./login.sh --realm=global        # 兼容旧写法，等价于 --site=workbuddy
+./login.sh                       # 默认国内版
+./login.sh --site=intl           # 国际版（www.workbuddy.ai）
+./login.sh --realm=global        # 兼容旧写法，等价于 --site=intl
 # 按提示在浏览器打开授权链接 → 回到终端确认 → 凭证落盘 auths/workbuddy-<uid>.json
 ```
 
-`login.sh` 内置授权 URL 获取 + 浏览器登录 + token 轮询 + 首次签到 + 凭证落盘 + 容器重启，全程无 PKCE（state 由服务端签发）。国际站/旧版自动跳过 CN 签到；state 文件记站点，`url` 与 `poll` 必须是同一站点（防换站）。账号池在容器启动时用 `auths/` 目录自动对齐，新增凭证文件即自动发现。
+`login.sh` 内置授权 URL 获取 + 浏览器登录 + token 轮询 + 首次签到 + 凭证落盘 + 容器重启，全程无 PKCE（state 由服务端签发）。国际版自动跳过 CN 签到；state 文件记站点，`url` 与 `poll` 必须是同一站点（防换站）。账号池在容器启动时用 `auths/` 目录自动对齐，新增凭证文件即自动发现。
 
 > Windows 用户请用方式 A（或 WSL）；`login.sh` 需要 python3。
 
@@ -990,7 +988,7 @@ http://127.0.0.1:7863/panel/
 | **配置** | 在线编辑 config.json：服务（监听地址 / API 密钥 / 单账号明细条数）、定时任务（签到 / 保活 / 旅行 / 活跃 / 成长任务五类时点与开关 + 余额刷新间隔）、账号池与流量治理、上游与高级（超时 / 出站 UA / 提示词模式 / 指纹脱敏 / 粘性路由）、日志（调用来源记录开关） |
 | **运行日志** | **请求记录表**（时间 / 结果 / 模型 / 账号 / **来源 IP** / **User-Agent** / 耗时 / Token / 积分 / 请求 ID），支持按 IP·UA·模型·账号·请求 ID 与结果筛选、读取条数、时间范围；下方 **运行日志** 按「任务 / 对话 / 系统」分频道，可开关自动滚动；新增 **积分历史**（每次真实查到余额与上次比对，变动即留痕） |
 
-顶部另有「刷新」（向上游全量查询真实余额并回写；5 秒自动轮询只读内存，不打上游）与「添加账号」（浏览器内完成 OAuth 设备授权：可选国内站 / 国际站 / 旧桌面端，显示授权链接 + 自动轮询，登录后凭证落盘并**热加载进池，免重启**，也支持导入 cockpit tools 导出的 JSON）。
+顶部另有「刷新」（向上游全量查询真实余额并回写；5 秒自动轮询只读内存，不打上游）与「添加账号」（浏览器内完成 OAuth 设备授权：可选国内版 / 国际版，显示授权链接 + 自动轮询，登录后凭证落盘并**热加载进池，免重启**，也支持导入 cockpit tools 导出的 JSON）。
 
 ### 手机端（≤760px）
 
@@ -1093,7 +1091,7 @@ http://127.0.0.1:7863/panel/
 | `billing/meter/get-user-resource` | POST | 余额查询 |
 | `billing/meter/compensation-status` | POST | **补偿活动状态**（`active` / `claimed` / `credit_num` / `validity_period` / `end_time`）；`active=false` 是「当前无活动」的正常 200，不算错误 |
 | `report` | POST | 对话活跃上报（`chat_request_send` 事件数组，必须含 `userId`；点亮连登 / 解锁领养） |
-| `plugin/auth/state?platform=CLI` | POST | OAuth 取授权 URL |
+| `plugin/auth/state?platform=workbuddy`（国内）/ `workbuddy-ai`（国际） | POST | OAuth 取授权 URL |
 | `plugin/auth/token?state=` | GET | OAuth 轮询取 token |
 | `plugin/login/account?state=` | GET | OAuth 取账号信息 |
 | `activity/growth/buddy/agreement` | POST | 猫猫旅行：同意协议（幂等） |

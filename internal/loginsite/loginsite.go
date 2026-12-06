@@ -1,30 +1,62 @@
-// Package loginsite 官方登录站点表与登录协议常量（对齐 CodeBuddy CLI 的域表与
-// auth 模块码表）。
+// Package loginsite 官方登录站点表与登录协议常量（对齐 WorkBuddy 桌面端 /
+// CodeBuddy CLI 的域表与 auth 模块码表）。
 //
 // 为什么单独一个包：设备授权链路有两个调用方——面板内嵌流程（internal/panel/login.go）
 // 与命令行工具（cmd/login）。域表、UA 版本、登录码语义一旦在两处各写一份，就会出现
 // 「面板能登、CLI 工具不能登」这种最难查的分叉。所有官方口径收敛在这里，两处只做
 // 流程编排。
+//
+// 登录站点只保留两个：国内版（www.workbuddy.cn）与国际版（www.workbuddy.ai）。
+// 授权链接由 auth/state 的响应决定，而响应形态取决于请求的 `platform` 与 `X-Domain`：
+//
+//	platform=CLI         → copilot.tencent.com/login（旧 CLI 口径，不是桌面端登录页）
+//	platform=workbuddy   → www.workbuddy.cn/login（国内桌面端）
+//	platform=workbuddy-ai→ www.workbuddy.ai/login（国际桌面端）
+//
+// 2026-12-06 实测三组（空 body，仅取 authUrl）：
+//
+//	CN copilot.tencent.com ?platform=workbuddy    → https://www.workbuddy.cn/login?...
+//	CN copilot.tencent.com ?platform=CLI          → https://copilot.tencent.com/login?...
+//	GL www.workbuddy.ai    ?platform=workbuddy-ai → https://www.workbuddy.ai/login?...
 package loginsite
 
 import (
+	cryptorand "crypto/rand"
+	"encoding/hex"
+	"fmt"
 	"net/url"
 	"strings"
+	"time"
 )
 
-// ClientVersion 官方 CodeBuddy CLI 版本（UA 与授权链接 version 参数同源）。
+// ClientVersion 官方 CodeBuddy CLI 版本（仅作未复核站点的 UA/version 兜底）。
 // 对齐 2026-10-26 的 @tencent-ai/codebuddy-code@2.176.0。只作用于登录链路；
 // chat 侧 UA 另按账号身份分档（见 upstream/headers.go），两者不同源、不要合并。
 const ClientVersion = "2.176.0"
 
-// ClientUA 设备授权链路的 User-Agent（与官方 CLI 同形）。
+// ClientUA 设备授权链路的兜底 User-Agent（CodeBuddy CLI 家族形态）。
+// 两个登录站点都已按真机口径配 Site.UserAgent，这里只供未复核站点兜底。
 const ClientUA = "CLI/" + ClientVersion + " CodeBuddy/" + ClientVersion
+
+// WorkBuddy 桌面端版本与内置 CLI 版本（真机 UA 段）。
+//
+// 2026-10-30 拆包：cli/product.json genieVersion / package.json version
+// + resources/install-manifest.json appVersion 三处一致；内置 CLI 段随包走。
+// 国际侧 2026-12-02 按 5.11.7 分发包重采，内置 CLI 与国内同为 2.176.0。
+const (
+	ClientVersionWorkBuddyCN  = "5.11.3"
+	ClientVersionWorkBuddyGL  = "5.11.7"
+	ClientVersionBuiltinCLICN = "2.176.0"
+	ClientVersionBuiltinCLIGL = "2.176.0"
+)
 
 // 站点标识（对外 API 取值）。
 const (
-	SiteCN        = "cn"        // 国内站：API copilot.tencent.com，Origin www.codebuddy.cn
-	SiteIntl      = "intl"      // 官方国际站：www.codebuddy.ai
-	SiteWorkBuddy = "workbuddy" // 旧桌面端国际版：www.workbuddy.ai
+	SiteCN   = "cn"   // 国内版：API copilot.tencent.com，登录页 www.workbuddy.cn
+	SiteIntl = "intl" // 国际版：API/登录页 www.workbuddy.ai
+	// SiteWorkBuddy 旧桌面端国际站的兼容别名：与 SiteIntl 是同一个站点，
+	// 老前端/老脚本传 site=workbuddy 时零回归，不再单独暴露第三个选项。
+	SiteWorkBuddy = "workbuddy"
 )
 
 // Realm 取值（池内分域标识，与 auth.Realm() 输出一致）。
@@ -35,38 +67,47 @@ const (
 
 // Site 一个登录站点的全部端点要素。
 type Site struct {
-	ID       string
-	Realm    string // 落盘 realm：cn / global
-	API      string // 上游 API base（三端点同域）
-	Origin   string // Origin/Referer
-	Platform string // 授权页 platform 口径；workbuddy 桌面端为 workbuddy
+	ID     string
+	Realm  string // 落盘 realm：cn / global
+	API    string // 上游 API base（三端点同域）
+	Origin string // Origin/Referer（仅授权页跳转用；设备码三端点不发）
+	// Platform 设备授权 `?platform=` 的取值，来自各分发包 product.json 的
+	// authentication.attributes.platform。它同时决定 authUrl 的登录页主机：
+	// workbuddy → www.workbuddy.cn，workbuddy-ai → www.workbuddy.ai。
+	Platform string
+	// UserAgent 设备码三端点的 UA（桌面端 RPC 族，与业务链路同源）。
+	UserAgent string
+	// Domain 设备码端点的 X-Domain 取值（前端主机名，不是 API base）。
+	Domain string
+	// Version 授权链接的 version 参数（官方客户端写自己的包版本）。
+	Version string
 }
 
 var (
 	siteCN = Site{
 		ID: SiteCN, Realm: RealmCN,
 		API: "https://copilot.tencent.com", Origin: "https://www.workbuddy.cn",
-		Platform: "CLI",
+		Platform:  "workbuddy",
+		UserAgent: "WorkBuddy/" + ClientVersionWorkBuddyCN + " WorkBuddy/" + ClientVersionWorkBuddyCN + " CLI/" + ClientVersionBuiltinCLICN,
+		Domain:    "www.workbuddy.cn",
+		Version:   ClientVersionWorkBuddyCN,
 	}
 	siteIntl = Site{
 		ID: SiteIntl, Realm: RealmGlobal,
-		API: "https://www.codebuddy.ai", Origin: "https://www.codebuddy.ai",
-		Platform: "CLI",
-	}
-	siteWorkBuddy = Site{
-		ID: SiteWorkBuddy, Realm: RealmGlobal,
 		API: "https://www.workbuddy.ai", Origin: "https://www.workbuddy.ai",
-		Platform: "workbuddy",
+		Platform:  "workbuddy-ai",
+		UserAgent: "workbuddy-ai/" + ClientVersionWorkBuddyGL + " workbuddy-ai/" + ClientVersionWorkBuddyGL + " CLI/" + ClientVersionBuiltinCLIGL,
+		Domain:    "www.workbuddy.ai",
+		Version:   ClientVersionWorkBuddyGL,
 	}
 )
 
 // For 按站点标识返回站点定义；空/未知 → 国内站（零回归）。
+// workbuddy 是 intl 的旧别名，映射到同一个站点。
 func For(id string) Site {
 	switch strings.ToLower(strings.TrimSpace(id)) {
-	case SiteIntl:
+	case SiteIntl, SiteWorkBuddy:
 		return siteIntl
-	case SiteWorkBuddy:
-		return siteWorkBuddy
 	}
 	return siteCN
 }
@@ -74,18 +115,16 @@ func For(id string) Site {
 // Default 缺省站点（国内站）。
 func Default() Site { return siteCN }
 
-// ForRealm 按 realm 映射站点：global → 旧桌面端 workbuddy.ai（历史行为，保证
+// ForRealm 按 realm 映射站点：global → 国际版 workbuddy.ai（历史行为，保证
 // 只传 realm 的老调用方语义不变），cn → 国内站。
-//
-// 要官方国际站请显式传 SiteIntl（codebuddy.ai）。
 func ForRealm(realm string) Site {
 	if strings.TrimSpace(realm) == RealmGlobal {
-		return siteWorkBuddy
+		return siteIntl
 	}
 	return siteCN
 }
 
-// ValidID 报告 id 是否是已知站点标识。
+// ValidID 报告 id 是否是已知站点标识（含旧别名 workbuddy）。
 func ValidID(id string) bool {
 	switch strings.ToLower(strings.TrimSpace(id)) {
 	case SiteCN, SiteIntl, SiteWorkBuddy:
@@ -95,8 +134,15 @@ func ValidID(id string) bool {
 }
 
 // Endpoints 返回设备授权三端点（auth/state、token、account）与 Origin。
+//
+// platform 取站点自己的 Platform（真机 CN=workbuddy / GL=workbuddy-ai），
+// 不再硬编码 CLI——那会拿到 copilot.tencent.com 的旧登录页。
 func (s Site) Endpoints() (state, token, account, origin string) {
-	return s.API + "/v2/plugin/auth/state?platform=CLI",
+	platform := s.Platform
+	if platform == "" {
+		platform = "workbuddy"
+	}
+	return s.API + "/v2/plugin/auth/state?platform=" + platform,
 		s.API + "/v2/plugin/auth/token?state=",
 		s.API + "/v2/plugin/login/account?state=",
 		s.Origin
@@ -104,8 +150,8 @@ func (s Site) Endpoints() (state, token, account, origin string) {
 
 // 官方国际域主机（按 auth 文件 domain 选用，不按 realm 猜）。
 const (
-	BaseOfficial  = "https://www.codebuddy.ai" // 官方国际站
-	BaseWorkBuddy = "https://www.workbuddy.ai" // 旧桌面端国际版
+	BaseOfficial  = "https://www.codebuddy.ai" // 官方 CLI 国际站（老账号签发域）
+	BaseWorkBuddy = "https://www.workbuddy.ai" // 国际桌面端
 )
 
 // BaseForDomain 按 auth 文件的 domain 返回国际域上游 base：
@@ -114,8 +160,8 @@ const (
 //	*.workbuddy.ai → BaseWorkBuddy
 //	其它/空        → ""（调用方回落配置或默认值，不猜域）
 //
-// 国际域两套主机名并存（老账号 workbuddy.ai、官方 CLI 新登录 codebuddy.ai），
-// 用 realm 决定 base 必然把一半账号打到非其签发域。
+// 国际域两套主机名并存（老账号 codebuddy.ai、桌面端 workbuddy.ai），用 realm
+// 决定 base 必然把一半账号打到非其签发域。
 func BaseForDomain(domain string) string {
 	d := strings.ToLower(strings.TrimSpace(domain))
 	switch {
@@ -125,6 +171,101 @@ func BaseForDomain(domain string) string {
 		return BaseWorkBuddy
 	}
 	return ""
+}
+
+// EndpointHeaders 设备码三端点的公共出站头族（真机形态）。
+//
+//	accept: application/json, text/plain, */*
+//	user-agent: <Site.UserAgent>（RPC 族；空则回落 ClientUA）
+//	x-product: SaaS
+//	x-request-id: 32 hex 纯随机（无时间前缀）
+//
+// 不含 Content-Type（只有 POST 带）、不含 Origin / Referer / X-Requested-With
+// —— 真机三端点都不发浏览器痕迹。端点差异见 HeadersForState / Token / Account。
+func (s Site) EndpointHeaders() map[string]string {
+	return map[string]string{
+		"Accept":       "application/json, text/plain, */*",
+		"User-Agent":   s.userAgent(),
+		"X-Product":    "SaaS",
+		"X-Request-ID": newTraceID(),
+	}
+}
+
+// newTraceID 生成 32 hex 纯随机请求 ID（真机 X-Request-ID 形态）。
+func newTraceID() string {
+	var b [16]byte
+	if _, err := cryptorand.Read(b[:]); err != nil {
+		ms := time.Now().UnixMilli()
+		return fmt.Sprintf("%012x%020x", ms, uint64(ms))
+	}
+	return hex.EncodeToString(b[:])
+}
+
+// userAgent 站点 UA：真机口径优先，未复核站点回落 ClientUA。
+func (s Site) userAgent() string {
+	if s.UserAgent != "" {
+		return s.UserAgent
+	}
+	return ClientUA
+}
+
+// host 设备码端点的 X-Domain 取值：站点显式 Domain 优先，否则回落 Origin 主机名。
+func (s Site) host() string {
+	if s.Domain != "" {
+		return s.Domain
+	}
+	h := strings.TrimPrefix(strings.TrimPrefix(s.Origin, "https://"), "http://")
+	return strings.TrimSuffix(h, "/")
+}
+
+// sentinelNo 未鉴权/未落库端点的 x-no-* 哨兵头（真机值是字符串 "true"）。
+func sentinelNo(noAuth bool) map[string]string {
+	out := map[string]string{
+		"X-No-User-Id":         "true",
+		"X-No-Enterprise-Id":   "true",
+		"X-No-Department-Info": "true",
+	}
+	if noAuth {
+		out["X-No-Authorization"] = "true"
+	}
+	return out
+}
+
+// HeadersForState POST /v2/plugin/auth/state 的出站头。
+func (s Site) HeadersForState(deviceToken string) map[string]string {
+	h := s.EndpointHeaders()
+	h["Content-Type"] = "application/json"
+	h["X-Domain"] = s.host()
+	h["X-Custom-Channel-Id"] = "unknown"
+	for k, v := range sentinelNo(true) {
+		h[k] = v
+	}
+	if deviceToken != "" {
+		h["X-Device-Token"] = deviceToken
+	}
+	return h
+}
+
+// HeadersForToken GET /v2/plugin/auth/token 的出站头（真机没有 x-domain）。
+func (s Site) HeadersForToken() map[string]string {
+	h := s.EndpointHeaders()
+	for k, v := range sentinelNo(true) {
+		h[k] = v
+	}
+	return h
+}
+
+// HeadersForAccount GET /v2/plugin/login/account 的出站头。
+func (s Site) HeadersForAccount(accessToken string) map[string]string {
+	h := s.EndpointHeaders()
+	h["X-Domain"] = s.host()
+	for k, v := range sentinelNo(false) {
+		h[k] = v
+	}
+	if accessToken != "" {
+		h["Authorization"] = "Bearer " + accessToken
+	}
+	return h
 }
 
 // 官方登录业务码（CLI auth 模块枚举）。语义分两类，混为一谈会让用户在本该立刻
@@ -145,8 +286,7 @@ func CodePending(code int) bool {
 	return code == CodeRetryFetchToken || code == CodeRetryFetchAccount
 }
 
-// CodeFatal 报告该业务码是否属于官方定义的终态许可错误（SignLicenseError）：
-// 官方对这三类直接把上游 msg 抛给用户并结束登录，不再轮询。
+// CodeFatal 报告该业务码是否属于官方定义的终态许可错误（SignLicenseError）。
 func CodeFatal(code int) bool {
 	switch code {
 	case CodeLicenseSeatLimit, CodeLicenseExpired, CodeTrialExpired:
@@ -155,26 +295,55 @@ func CodeFatal(code int) bool {
 	return false
 }
 
-// DecorateAuthURL 按官方 CLI 行为补齐授权链接参数（对应 appendAuthUrlParams /
-// appendLoginPageHintParams）：
+// DecorateAuthURL 按真机实测补齐授权链接参数：
 //
-//	version=<ClientVersion>   官方对每个站点都加
-//	ww_device_nonce=<nonce>   官方仅 workbuddy 平台且拿到设备 nonce 时加
+//	version=<site.Version>      官方写自己的包版本（CN 5.11.3 / GL 5.11.7，与 UA 同源）；
+//	                            CN 授权页会把它转给 console/auth/risk-context
+//	loginSessionId=<id>         官方客户端本地生成的登录会话标识；只对 platform=workbuddy
+//	                            （CN）追加，授权页读它并原样带进 signin-callback
+//	ww_device_nonce=<nonce>     官方仅 platform=workbuddy 且拿到设备 nonce 时加
 //
-// 本仓没有桌面端设备指纹 SDK，nonce 只能由部署侧提供；为空则不加——不伪造
-// 设备指纹，错值比缺值更容易被上游风控判异常。raw 解析失败时原样返回。
-func DecorateAuthURL(raw, siteID, nonce string) string {
+// 2026-11-14 两侧真机链接原文（脱敏）：
+//
+//	CN : /login?platform=workbuddy&state=…&version=5.11.3&loginSessionId=<uuid>
+//	          &traceparent=00-…&login_owner_id=<uuid>&ww_device_nonce=<nonce>
+//	GL : /login/?platform=workbuddy-ai&state=…&version=<GL 包版本>
+//
+// traceparent / login_owner_id 是客户端自己的链路与宿主标识，本仓没有等价物，
+// 不伪造。raw 解析失败时原样返回。
+func DecorateAuthURL(raw string, s Site, nonce, sessionID string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return raw
 	}
 	q := u.Query()
-	if q.Get("version") == "" {
-		q.Set("version", ClientVersion)
+	version := s.Version
+	if version == "" {
+		version = ClientVersion
 	}
-	if For(siteID).Platform == "workbuddy" && nonce != "" && q.Get("ww_device_nonce") == "" {
+	if q.Get("version") == "" {
+		q.Set("version", version)
+	}
+	if s.Platform == "workbuddy" && sessionID != "" && q.Get("loginSessionId") == "" {
+		q.Set("loginSessionId", sessionID)
+	}
+	if s.Platform == "workbuddy" && nonce != "" && q.Get("ww_device_nonce") == "" {
 		q.Set("ww_device_nonce", nonce)
 	}
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+// NewLoginSessionID 生成 uuid v4 形态的登录会话标识。
+//
+// 官方由客户端本地生成、只做透传（授权页读它再编进回调），不是服务端签发的
+// 凭证，所以本地随机即可；用 v4 形状只是为了与真机同一形态。
+func NewLoginSessionID() string {
+	var b [16]byte
+	if _, err := cryptorand.Read(b[:]); err != nil {
+		return ""
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }

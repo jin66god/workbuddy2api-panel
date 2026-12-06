@@ -1551,7 +1551,7 @@ async function pollLogin() {
       stopPoll();
       $('addReady').hidden = true;
       $('addDone').hidden = false;
-      const siteLabel = r.site === 'intl' ? '（国际站）' : r.site === 'workbuddy' ? '（国际旧版）' : r.realm === 'global' ? '（国际版）' : '';
+      const siteLabel = (r.site === 'intl' || r.realm === 'global') ? '（国际版）' : '';
       $('addDone').textContent = '已添加 ' + (r.nickname || r.uid) + siteLabel + (r.credits >= 0 ? ' · 积分 ' + r.credits + (r.credits_total > 0 ? '/' + r.credits_total : '') : '') + '，账号已载入池中';
       setTimeout(() => { closeAdd(); loadOverview(true); }, 1600);
     } else if (r.fatal) {

@@ -2,18 +2,19 @@
 //
 // 两个子命令，由 login.sh 顺序驱动：
 //
-//	login [--realm=cn|global] url   → POST /v2/plugin/auth/state?platform=CLI 拿 state+authUrl，
-//	                                  state 落 /tmp/wb2api-login-state.json，stdout 打印授权 URL
-//	login [--realm=cn|global] poll  → 读 state，GET /v2/plugin/auth/token?state= 一次，
-//	                                  成功再 GET /v2/plugin/login/account?state= 拿 uid/nickname，
-//	                                  stdout 打印完整 token+account JSON（含 realm 键）
+//	login [--site=cn|intl] url   → POST /v2/plugin/auth/state?platform=workbuddy（国内）
+//	                                / workbuddy-ai（国际）拿 state+authUrl，
+//	                                state 落 /tmp/wb2api-login-state.json，stdout 打印授权 URL
+//	login [--site=cn|intl] poll  → 读 state，GET /v2/plugin/auth/token?state= 一次，
+//	                                成功再 GET /v2/plugin/login/account?state= 拿 uid/nickname，
+//	                                stdout 打印完整 token+account JSON（含 realm 键）
 //
-// --realm 默认 cn。按 realm 切换上游端点与 Origin/Referer：
+// --site 默认 cn。两个站点（旧别名 workbuddy 映射到 intl）：
 //
-//	cn     → https://copilot.tencent.com（Origin: https://www.codebuddy.cn）
-//	global → https://www.workbuddy.ai（Origin: https://www.workbuddy.ai）
+//	cn     → https://copilot.tencent.com（登录页 https://www.workbuddy.cn）
+//	intl   → https://www.workbuddy.ai
 //
-// state 落盘带 realm，poll 读回校验与命令行 --realm 一致（防混域）。
+// state 落盘带 realm + site，poll 读回校验与命令行一致（防混域/换站）。
 // 无 PKCE（workbuddy 设备流由服务端签发 state）。
 package main
 
@@ -26,7 +27,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,37 +36,62 @@ import (
 	"github.com/linguo2625469/workbuddy2api-panel/internal/loginsite"
 )
 
-// 登录链路的上游 base / Origin 全部来自 internal/loginsite 的站点表（cn / intl /
-// workbuddy 三站点，base 与 Origin/Referer 恒同域）；这里只留公共请求头默认值。
+// 登录链路的上游 base / Origin / UA / version 全部来自 internal/loginsite 的
+// 站点表（cn / intl 两站点，base 与登录页恒同域）；这里只留缺省回落的 origin。
 const (
-	// clientVersion 官方 CodeBuddy CLI 版本（UA 与授权链接 version 参数同源）。
-	// 只作用于登录链路；chat 侧 UA 按账号身份分档，两者不同源。
-	clientVersion   = loginsite.ClientVersion
-	clientUA        = loginsite.ClientUA
-	originRefererCN = "https://www.codebuddy.cn"
+	originRefererCN = "https://www.workbuddy.cn"
 )
 
-// 登录 state 落盘路径（var 便于测试替换临时文件）
+// loginDeviceNonce 官方 ww_device_nonce 的来源（桌面端设备指纹 SDK）；空不加。
+func loginDeviceNonce() string {
+	return strings.TrimSpace(os.Getenv("CODEBUDDY_LOGIN_DEVICE_NONCE"))
+}
+
+// loginDeviceToken 设备风控 token（X-Device-Token）；取不到不发。
+func loginDeviceToken() string {
+	if v := strings.TrimSpace(os.Getenv("CODEBUDDY_LOGIN_DEVICE_TOKEN")); v != "" {
+		return v
+	}
+	if p := strings.TrimSpace(os.Getenv("CODEBUDDY_LOGIN_DEVICE_TOKEN_FILE")); p != "" {
+		if b, err := os.ReadFile(p); err == nil {
+			return strings.TrimSpace(string(b))
+		}
+	}
+	return ""
+}
+
+// commonHeaders 设备码端点的公共头族（真机形态，与面板登录链路同源）。
+// 参数 origin 仅保留旧签名：站点头族由 loginsite.Site 决定，Origin/Referer
+// 真机三端点都不发。
+func commonHeaders(origin string) func(*http.Request) {
+	site := loginsite.Default()
+	if origin != "" {
+		site.Origin = origin
+	}
+	return func(req *http.Request) {
+		applyHeaders(req, site.EndpointHeaders())
+	}
+}
+
+// headersFromMap 把站点头族转成 doJSON 需要的回调。
+func headersFromMap(h map[string]string) func(*http.Request) {
+	return func(req *http.Request) { applyHeaders(req, h) }
+}
+
+func applyHeaders(req *http.Request, h map[string]string) {
+	for k, v := range h {
+		req.Header.Set(k, v)
+	}
+}
+
+// 登录 state 落盘路径（var 便于测试替换临时文件）。
 // Portable across OSes: the upstream hardcoded "/tmp/...", which on
-// Windows resolves to <drive>:\tmp\... and aborts the OAuth flow with
+// Windows resolves to <drive>:	mp\... and aborts the OAuth flow with
 // "The system cannot find the path specified". os.TempDir() is /tmp on Linux.
 var stateFile = filepath.Join(os.TempDir(), "wb2api-login-state.json")
 
 // exitFunc 供测试替换（默认 os.Exit；测试持临时替换为 panic 以进程内捕获 fatal）。
 var exitFunc = os.Exit
-
-// commonHeaders 按 origin 设置通用请求头（Origin/Referer 随站点变化）。
-// 返回 func(*http.Request)，由调用方按站点选定的 origin 构造一次后复用。
-func commonHeaders(origin string) func(*http.Request) {
-	return func(req *http.Request) {
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json, text/plain, */*")
-		req.Header.Set("X-Requested-With", "XMLHttpRequest")
-		req.Header.Set("Origin", origin)
-		req.Header.Set("Referer", origin+"/")
-		req.Header.Set("User-Agent", clientUA)
-	}
-}
 
 // apiEnvelope 与 main.go:429-433 一致
 type apiEnvelope struct {
@@ -253,38 +278,37 @@ func validateRealmMatch(stateRealm, cliRealm string) error {
 // state 落盘（带 realm），stdout 打印 authURL。out 接 stdout；stateFile 为落盘路径
 // （可注入临时文件便于测试）。空 realm 视为缺省（调用方已归一）。
 func runURL(base, origin, realm, site, statePath string, client *http.Client, out io.Writer) {
-	headers := commonHeaders(origin)
-	data, _, err := doJSON(client, http.MethodPost, base+"/v2/plugin/auth/state?platform=CLI", headers, bytes.NewReader([]byte("{}")))
+	st := loginsite.For(site)
+	if base != "" {
+		st.API = base
+	}
+	if origin != "" {
+		st.Origin = origin
+	}
+	epState, _, _, _ := st.Endpoints()
+	headers := headersFromMap(st.HeadersForState(loginDeviceToken()))
+	data, _, err := doJSON(client, http.MethodPost, epState, headers, bytes.NewReader([]byte("{}")))
 	if err != nil {
 		fatal("auth state failed: %v", err)
 	}
-	var st struct {
+	var resp struct {
 		State   string `json:"state"`
 		AuthURL string `json:"authUrl"`
 	}
-	if err := json.Unmarshal(data, &st); err != nil || st.State == "" || st.AuthURL == "" {
+	if err := json.Unmarshal(data, &resp); err != nil || resp.State == "" || resp.AuthURL == "" {
 		fatal("auth state: missing state or authUrl")
 	}
-	raw, _ := json.Marshal(loginState{State: st.State, Realm: realm, Site: site})
+	raw, _ := json.Marshal(loginState{State: resp.State, Realm: realm, Site: site})
 	if err := os.WriteFile(statePath, raw, 0o600); err != nil {
 		fatal("write state: %v", err)
 	}
-	fmt.Fprintln(out, decorateAuthURL(st.AuthURL))
+	fmt.Fprintln(out, loginsite.DecorateAuthURL(resp.AuthURL, st, loginDeviceNonce(), loginsite.NewLoginSessionID()))
 }
 
-// decorateAuthURL 按官方 CLI 行为给授权链接补 version 参数。已带则保持原值；
-// 解析失败原样返回，不阻断登录。
+// decorateAuthURL 补官方 version 参数（保留旧签名供测试/调用；站点相关口径请直接
+// 用 loginsite.DecorateAuthURL）。
 func decorateAuthURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return raw
-	}
-	q := u.Query()
-	if q.Get("version") == "" {
-		q.Set("version", clientVersion)
-	}
-	u.RawQuery = q.Encode()
-	return u.String()
+	return loginsite.DecorateAuthURL(raw, loginsite.Default(), "", "")
 }
 
 // runPoll 执行 poll 子命令：读 state 文件（realm 校验），向 upstreamBase 的 token 端点
@@ -307,11 +331,19 @@ func runPoll(base, origin, realm, site, statePath string, client *http.Client, o
 	if ls.Site != "" && site != "" && ls.Site != site {
 		fatal("site mismatch: state file site=%q, command --site=%q（url 与 poll 需同一站点）", ls.Site, site)
 	}
-	headers := commonHeaders(origin)
+	st := loginsite.For(site)
+	if base != "" {
+		st.API = base
+	}
+	if origin != "" {
+		st.Origin = origin
+	}
+	_, epToken, epAcct, _ := st.Endpoints()
+	headers := headersFromMap(st.HeadersForToken())
 	// handlePollLogin (oauth.go:108-162)：auth/token 是权威登录状态端点。
 	//   11217（RetryFetchToken）→ 还没登完，继续轮询；
 	//   12005/11212/11216（席位满/许可证过期/试用到期）→ 终态，立刻报错。
-	tokRaw, status, errTok := doJSON(client, http.MethodGet, base+"/v2/plugin/auth/token?state="+ls.State, headers, nil)
+	tokRaw, status, errTok := doJSON(client, http.MethodGet, epToken+ls.State, headers, nil)
 	if errTok != nil {
 		var envErr *envelopeError
 		if errors.As(errTok, &envErr) && loginsite.CodeFatal(envErr.Code) {
@@ -339,11 +371,8 @@ func runPoll(base, origin, realm, site, statePath string, client *http.Client, o
 		EnterpriseID string `json:"enterpriseId"`
 		Nickname     string `json:"nickname"`
 	}
-	acctHeaders := func(r *http.Request) {
-		headers(r)
-		r.Header.Set("Authorization", "Bearer "+tok.AccessToken)
-	}
-	if acctRaw, _, errAcct := doJSON(client, http.MethodGet, base+"/v2/plugin/login/account?state="+ls.State, acctHeaders, nil); errAcct == nil {
+	acctHeaders := headersFromMap(st.HeadersForAccount(tok.AccessToken))
+	if acctRaw, _, errAcct := doJSON(client, http.MethodGet, epAcct+ls.State, acctHeaders, nil); errAcct == nil {
 		_ = json.Unmarshal(acctRaw, &acct)
 	}
 	oraw, _ := json.Marshal(buildLoginOutput(tok, realm, acct))
