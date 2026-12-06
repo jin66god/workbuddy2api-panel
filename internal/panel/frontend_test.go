@@ -1833,3 +1833,22 @@ func TestLoginPollIgnoresLateResponse(t *testing.T) {
 		t.Error("done 分支必须先作废 loginState，否则在途 poll 仍可能回写错误态")
 	}
 }
+
+// TestCompensationErrorCompactAndReloadAfterLogin 补偿卡片的失败行只显示短判词，
+// 且登录成功后要重查补偿（否则新号加进来了、卡片还是登录前的旧错误）。
+func TestCompensationErrorCompactAndReloadAfterLogin(t *testing.T) {
+	src, err := os.ReadFile("app.js")
+	if err != nil {
+		t.Fatalf("read app.js: %v", err)
+	}
+	s := string(src)
+	if !strings.Contains(s, "function compErrText(") {
+		t.Fatal("缺少 compErrText：上游 401 的整页 HTML 会占满补偿行")
+	}
+	if !strings.Contains(s, "esc(compErrText(r.error))") {
+		t.Error("补偿失败行必须走 compErrText 压缩")
+	}
+	if !strings.Contains(s, "loadOverview(true); loadCompensation();") {
+		t.Error("登录成功后必须同时重查补偿，否则旧错误一直留在卡片里")
+	}
+}

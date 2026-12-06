@@ -839,23 +839,33 @@ func poolExpiryBuckets(in []upstream.ExpiryBucket) []pool.ExpiryBucket {
 	return out
 }
 
-// RunBalanceRefreshNow 并发查询余额并更新池内 credits。
+// RunBalanceRefreshNow 并发查询余额并更新池内 credits（周期任务口径）。
 // 账号范围：默认跳过禁用账号；schedule.include_disabled_in_tasks 打开时一并刷新
 // （轮换用法下据此判断下一个该启用谁）。注意 ReenableIfCredits 对 disabled 是
 // no-op，所以本开关**不会**导致禁用号被自动解冻——它只让已有账号的积分保持新鲜。
 // 解冻语义与签到一致（ReenableIfCredits：余额 > 0 的冷却账号自动解冻），
 // 但不做签到、不刷新 token——只让"积分"这个观测量保持新鲜。
-// 供两类入口复用：后台周期任务（StartBalanceRefresh）与面板手动全量刷新。
-func (s *Scheduler) RunBalanceRefreshNow() {
+func (s *Scheduler) RunBalanceRefreshNow() { s.runBalanceRefresh(true) }
+
+// RunBalanceRefreshNowImmediate 面板手动全量刷新：不做账号级起跑错峰。
+//
+// 错峰窗口 = 周期 × jitter（默认 5m × 15% = 45s），周期任务用它消除「同一秒全池
+// 同动作」的指纹；但手动刷新是用户明确要「现在」拿到最新余额，跟着等 0–45s 会让
+// 按钮长时间停在「刷新中…」，看起来像卡死。
+func (s *Scheduler) RunBalanceRefreshNowImmediate() { s.runBalanceRefresh(false) }
+
+func (s *Scheduler) runBalanceRefresh(staggered bool) {
 	var wg sync.WaitGroup
 	expiringSoon := s.ExpiringSoonWindow()
 	includeDisabled := s.includeDisabledInTasks()
 	// 账号级起跑错峰（人味化，humanize.go）：并发齐射改为窗口内逐号错开，
 	// 消除「同一秒全池同动作」的时间指纹。窗口量级 = frac×interval（周期抖动
 	// 关闭时为 0 = 旧行为全并发）；偏移逐号、逐轮独立——固定映射会把「每轮第
-	// i 个号」钉在同一相对位置。手动全量刷新也走这里，延迟上界 frac×interval
-	//（默认配置下 ≤ 分钟级）；未启用抖动时行为与旧版逐字一致。
-	stagger := spreadIntervalStagger(time.Duration(s.balanceInterval.Load()), s.periodicJitterFor(false))
+	// i 个号」钉在同一相对位置。手动刷新走 Immediate 版，stagger 恒为 0。
+	var stagger time.Duration
+	if staggered {
+		stagger = spreadIntervalStagger(time.Duration(s.balanceInterval.Load()), s.periodicJitterFor(false))
+	}
 	for _, st := range s.cfg.Pool.List() {
 		if st.Disabled && !includeDisabled {
 			continue

@@ -1558,7 +1558,7 @@ async function pollLogin() {
       $('addDone').hidden = false;
       const siteLabel = (r.site === 'intl' || r.realm === 'global') ? '（国际版）' : '';
       $('addDone').textContent = '已添加 ' + (r.nickname || r.uid) + siteLabel + (r.credits >= 0 ? ' · 积分 ' + r.credits + (r.credits_total > 0 ? '/' + r.credits_total : '') : '') + '，账号已载入池中';
-      setTimeout(() => { closeAdd(); loadOverview(true); }, 1600);
+      setTimeout(() => { closeAdd(); loadOverview(true); loadCompensation(); }, 1600);
     } else if (r.fatal) {
       // 终态许可错误（席位满 / 许可证过期 / 试用到期）：上游已给出明确码与文案，
       // 停止轮询并原样展示，不再空转到会话 TTL。
@@ -1701,6 +1701,15 @@ function compDeadlineText(endTime, now) {
   return { text: '剩 ' + text, urgent: ms <= 2 * 86400000 };
 }
 
+// 补偿查询失败的错误原文可能带整页 HTML（401 网关页）。卡片里只留
+// 「upstream token_rejected (http 401)」这类短判词，避免一整段 HTML 占满行。
+function compErrText(s) {
+  const t = String(s || '');
+  const m = t.match(/upstream\s+\w+\s+\(http\s+\d+\)/i);
+  if (m) return m[0];
+  return t.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+}
+
 function renderCompensation(d) {
   const rows = (d && d.accounts) || [];
   const box = $('compBox');
@@ -1730,7 +1739,7 @@ function renderCompensation(d) {
   const errRows = failed.map(r =>
     '<div class="comp-row"><span>' + esc(r.nickname || String(r.uid).slice(0, 8)) + '</span>' +
     '<span class="tag bad">查询失败</span>' +
-    '<span class="tag mute">' + esc(String(r.error).slice(0, 120)) + '</span></div>'
+    '<span class="tag mute">' + esc(compErrText(r.error)) + '</span></div>'
   ).join('');
 
   $('compList').innerHTML = okRows + errRows;

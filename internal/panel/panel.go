@@ -962,7 +962,7 @@ func (p *Panel) balanceAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer p.finishBatch()
-	p.cfg.Scheduler.RunBalanceRefreshNow()
+	p.cfg.Scheduler.RunBalanceRefreshNowImmediate()
 	p.syncNicknames()
 	// 日志带调用来源：这条路径只能由面板「刷新余额」按钮触发，运维看到「没人点也
 	// 刷新了」时无从判断是谁打的——把 RemoteAddr/UA 打出来即可区分浏览器误触、
