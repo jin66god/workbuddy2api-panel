@@ -83,7 +83,7 @@ func diffHeaderNames(got http.Header, want map[string]bool, skip map[string]bool
 	return extra, missing
 }
 
-// TestChatHeadersMatchOfficialFixture chat 链路逐名对齐真机样本（CN 5.11.3 时代）。
+// TestChatHeadersMatchOfficialFixture chat 链路逐名对齐真机样本（样本取自 CN 5.11.3 时代，头名集合与 5.12.3 一致）。
 func TestChatHeadersMatchOfficialFixture(t *testing.T) {
 	want := loadFixtureHead(t, "official_chat_head.txt")
 	c := &Client{ChatBaseCN: "https://www.workbuddy.cn"}

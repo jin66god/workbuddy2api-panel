@@ -764,16 +764,20 @@ function outCell(m, pr) {
    悬停带时段说明；无 factor 只有标签（错峰类）：牌价 + 标签。 */
 function rateCell(m) {
   const tip = m.promo_note ? ' title="' + esc(m.promo_note) + '"' : '';
+  // 档位徽章（data.modelTiers）：客户端模型选择器上的「订阅优先」，与促销标签并列。
+  const tier = m.tier_label
+    ? ' <span class="tag" title="' + esc(m.tier_hint || '') + '">' + esc(m.tier_label) + '</span>'
+    : '';
   if (m.promo_factor != null && m.promo_credits) {
     const base = m.credits ? ' <s style="color:var(--ink-3);font-size:11.5px">' + esc(m.credits) + '</s>' : '';
     const label = m.promo_label ? ' <span class="tag ok">' + esc(m.promo_label) + '</span>' : '';
-    return '<span' + tip + ' style="cursor:help"><b>' + esc(m.promo_credits) + '</b>' + label + base + '</span>';
+    return '<span' + tip + ' style="cursor:help"><b>' + esc(m.promo_credits) + '</b>' + label + tier + base + '</span>';
   }
   if (m.promo_label) {
     return '<span' + tip + ' style="cursor:help">' + (m.credits ? esc(m.credits) : '—') +
-      ' <span class="tag warn">' + esc(m.promo_label) + '</span></span>';
+      ' <span class="tag warn">' + esc(m.promo_label) + '</span>' + tier + '</span>';
   }
-  return m.credits ? esc(m.credits) : '—';
+  return (m.credits ? esc(m.credits) : '—') + tier;
 }
 
 async function loadModels(force) {

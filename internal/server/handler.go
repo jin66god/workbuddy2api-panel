@@ -545,6 +545,17 @@ func applyModelInfoFields(entry map[string]any, mi upstream.ModelInfo) map[strin
 	if mi.PromoLabel != "" {
 		entry["promo_label"] = mi.PromoLabel
 	}
+	// 档位徽章（客户端「订阅优先」等）：与促销标签并列展示，不参与选号。
+	if mi.TierLabel != "" {
+		entry["tier_label"] = mi.TierLabel
+		entry["subscription_priority"] = true
+		if mi.TierID != "" {
+			entry["tier_id"] = mi.TierID
+		}
+		if mi.TierNote != "" {
+			entry["tier_hint"] = mi.TierNote
+		}
+	}
 	if mi.SupportsImages {
 		entry["supports_images"] = true // 多模态能力透出
 	}

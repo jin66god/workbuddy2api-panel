@@ -1709,6 +1709,16 @@ type ModelInfo struct {
 	PromoCredits string   // 折扣后倍率原文（如 "0x" / "0.50x"），仅展示
 	PromoLabel   string   // 徽章文案（限时免费 / 夜间折扣 / 错峰使用）
 	PromoNote    string   // hover 说明原文（含时段/日期描述）
+
+	// Hidden 该条目只在全量 models 表里、不在客户端可选集合（data.agents 并集）中：
+	// 内部档位别名（auto/balanced-model/deep-model…）、代码补全模型、实验版本。
+	// 能力信息保留（直连该 id 仍可用），但**不进模型列表**——否则面板会列出
+	// 客户端下拉框里根本没有的模型。
+	Hidden bool
+	// 档位（data.modelTiers）：客户端模型选择器上的「订阅优先」等徽章。
+	TierID    string
+	TierLabel string
+	TierNote  string
 }
 
 // dynModelEntry 上游模型目录（CN /console 与 global /v2 同构）的单条模型解析形态，
@@ -1996,6 +2006,9 @@ func (c *Client) fetchV3Models(a *auth.Auth) ([]ModelInfo, error) {
 	}
 	out := make([]ModelInfo, 0, len(byID))
 	for _, mi := range byID {
+		if mi.Hidden {
+			continue // 客户端下拉框里没有的条目：能力保留，不进列表
+		}
 		if nonChatModel(mi.ID, mi.MaxTokens, mi.Tags) {
 			continue
 		}
@@ -2098,6 +2111,74 @@ func promoActive(p *v3ModelPromotion, now time.Time) bool {
 		}
 	}
 	return true
+}
+
+// v3ModelTier /v3/config data.modelTiers 单条档位定义（客户端模型选择器徽章）。
+//
+// 实测 CN：一个档位 tier=standard、徽章「订阅优先」、命中 7 个模型，且这 7 个都在
+// agents 可选集里。它与 modelPromotions（限时免费 / 夜间折扣）是两套独立数据，
+// 客户端把两者叠在同一个模型卡片上。
+type v3ModelTier struct {
+	Tier     string   `json:"tier"`
+	Enabled  bool     `json:"enabled"`
+	ModelIDs []string `json:"modelIds"`
+	Badge    *struct {
+		Label string `json:"label"`
+	} `json:"badge"`
+	Hover *struct {
+		TextZh string `json:"textZh"`
+	} `json:"hover"`
+}
+
+// applyModelVisibility 按客户端可选集合标记 Hidden。
+//
+// visible 为空（上游没下发 agents）时一个都不标——宁可照旧全量，也不要因为响应
+// 缺字段把整张目录清空。命中 invisible 的条目只标标记，不删除：直连这些 id 的请求
+// 仍要用它的能力信息做档位降级。
+func applyModelVisibility(out map[string]ModelInfo, visible []string) {
+	if len(out) == 0 || len(visible) == 0 {
+		return
+	}
+	keep := make(map[string]bool, len(visible))
+	for _, id := range visible {
+		if id = strings.TrimSpace(id); id != "" {
+			keep[id] = true
+		}
+	}
+	if len(keep) == 0 {
+		return
+	}
+	for id, mi := range out {
+		if keep[id] {
+			continue
+		}
+		mi.Hidden = true
+		out[id] = mi
+	}
+}
+
+// applyModelTiers 把启用中的档位徽章挂到命中模型上（多档命中取先出现的，实测只有一档）。
+func applyModelTiers(out map[string]ModelInfo, tiers []v3ModelTier) {
+	if len(out) == 0 || len(tiers) == 0 {
+		return
+	}
+	for _, t := range tiers {
+		if !t.Enabled || t.Badge == nil || strings.TrimSpace(t.Badge.Label) == "" {
+			continue
+		}
+		for _, id := range t.ModelIDs {
+			mi, ok := out[id]
+			if !ok || mi.TierLabel != "" {
+				continue
+			}
+			mi.TierID = t.Tier
+			mi.TierLabel = t.Badge.Label
+			if t.Hover != nil {
+				mi.TierNote = strings.TrimSpace(t.Hover.TextZh)
+			}
+			out[id] = mi
+		}
+	}
 }
 
 // applyModelPromotions 把当前生效的优惠挂到目录条目：同模型多条命中取 priority
@@ -2309,6 +2390,15 @@ func (c *Client) fetchV3ConfigModelMap(a *auth.Auth, ua string) (map[string]Mode
 				} `json:"ModelTrialBanner"`
 			} `json:"productFeaturesConfig"`
 			ModelPromotions []v3ModelPromotion `json:"modelPromotions"`
+			// Agents 客户端分组：agents[].models 才是**客户端下拉框里能选**的那份清单
+			// （实测 CN：只有 cli 一组、21 个；data.models 有 69 个，其余是内部别名 /
+			// 代码补全 / 实验版本）。空数组时回落全量，不误删。
+			Agents []struct {
+				Name   string   `json:"name"`
+				Models []string `json:"models"`
+			} `json:"agents"`
+			// ModelTiers 档位徽章（订阅优先等），与优惠 modelPromotions 是两套数据。
+			ModelTiers []v3ModelTier `json:"modelTiers"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &env); err != nil {
@@ -2357,6 +2447,18 @@ func (c *Client) fetchV3ConfigModelMap(a *auth.Auth, ua string) (map[string]Mode
 	// 倍率，如 hy4-preview-f 的 x0.29），而 WorkBuddy 客户端显示的是生效价（试用/
 	// 折扣窗口内 factor 打折）——面板据此展示「生效价 + 标签 + 牌价」。
 	applyModelPromotions(out, env.Data.ModelPromotions)
+	// 可见集合 = agents 并集 ∪ 试用横幅模型；其余标 Hidden（保留能力、不进列表）。
+	var visible []string
+	for _, ag := range env.Data.Agents {
+		visible = append(visible, ag.Models...)
+	}
+	for _, b := range env.Data.ProductFeaturesConfig.ModelTrialBanner.Banners {
+		if id := strings.TrimSpace(b.ModelID); id != "" {
+			visible = append(visible, id)
+		}
+	}
+	applyModelVisibility(out, visible)
+	applyModelTiers(out, env.Data.ModelTiers)
 
 	if len(out) == 0 {
 		return nil, fmt.Errorf("v3/config returned empty models")

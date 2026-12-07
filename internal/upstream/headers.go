@@ -22,11 +22,11 @@ import (
 
 const (
 	// defaultClientVersionCN 出站 WorkBuddy 客户端版本段（UA 的 `WorkBuddy/<ver>` 与
-	// 白名单头组的 X-IDE-Version）。对齐 CN 官方桌面端 5.11.3
-	// （2026-11-16 拆 5.11.3.43806934：package.json version / cli/product.json
-	// genieVersion / Homebrew workbuddy-cn cask 三处一致）。
+	// 白名单头组的 X-IDE-Version）。对齐 CN 官方桌面端 5.12.3（2026-12-07 用户客户端
+	// 「关于」页与 D:\Program Files\WorkBuddy\versions\5.12.3\resources\app.asar.unpacked\
+	// cli\product.json 的 genieVersion 一致）。
 	// config upstream.client_version 可覆盖（空 = 内置默认，CN/global 共用覆盖值）。
-	defaultClientVersionCN = "5.11.3"
+	defaultClientVersionCN = "5.12.3"
 	// defaultGlobalClientVersion 国际版官方客户端版本。两版发版节奏不同，共用一个值
 	// 会让国际版号的 UA 对不上当前分发包。
 	// 5.11.7 取值证据（2026-12-02 国际版真机抓包，339 条首方 flow 逐头比对）：
@@ -115,7 +115,7 @@ func (c *Client) clientVersion() string {
 }
 
 // clientVersionFor 按账号 realm 返回生效的客户端版本：显式配置优先，否则
-// global 用 5.11.7、CN 用 5.11.3（两版发版节奏不同）。
+// global 用 5.11.7、CN 用 5.12.3（两版发版节奏不同）。
 func (c *Client) clientVersionFor(a *auth.Auth) string {
 	if c != nil && c.ClientVersion != "" {
 		return c.ClientVersion

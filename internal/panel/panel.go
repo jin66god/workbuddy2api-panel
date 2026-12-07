@@ -610,6 +610,18 @@ func panelModelEntry(realm string, mi upstream.ModelInfo, remoteEfforts []string
 	if mi.PromoNote != "" {
 		entry["promo_note"] = mi.PromoNote
 	}
+	// 档位徽章（data.modelTiers，客户端模型选择器上的「订阅优先」）：与促销标签并列，
+	// 只做展示，不参与选号与计费。
+	if mi.TierLabel != "" {
+		entry["tier_label"] = mi.TierLabel
+		entry["subscription_priority"] = true
+		if mi.TierID != "" {
+			entry["tier_id"] = mi.TierID
+		}
+		if mi.TierNote != "" {
+			entry["tier_hint"] = mi.TierNote
+		}
+	}
 	if mi.MaxAllowedSize > 0 {
 		entry["max_allowed_size"] = mi.MaxAllowedSize
 	}

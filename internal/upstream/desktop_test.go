@@ -40,7 +40,7 @@ func TestReportDesktopEventFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("report desktop: %v", err)
 	}
-	if wantUA := "WorkBuddy/5.11.3 WorkBuddy/5.11.3 CLI/2.176.0"; gotUA != wantUA {
+	if wantUA := "WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.176.0"; gotUA != wantUA {
 		t.Errorf("UA=%q want %q", gotUA, wantUA)
 	}
 	if len(got) != 1 {
@@ -102,7 +102,7 @@ func TestSetAppearanceTheme(t *testing.T) {
 		if r.URL.Path != "/v2/user-asset/appearance/set" {
 			t.Errorf("path=%s want /v2/user-asset/appearance/set", r.URL.Path)
 		}
-		if wantUA := "WorkBuddy/5.11.3 WorkBuddy/5.11.3 CLI/2.176.0"; r.Header.Get("User-Agent") != wantUA {
+		if wantUA := "WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.176.0"; r.Header.Get("User-Agent") != wantUA {
 			t.Errorf("UA=%q want %q", r.Header.Get("User-Agent"), wantUA)
 		}
 		raw, _ := io.ReadAll(r.Body)
@@ -153,14 +153,14 @@ func TestDesktopTripleByRealm(t *testing.T) {
 	global := &auth.Auth{UID: "u-gl", Domain: "www.workbuddy.ai"}
 
 	ver, commit, release := desktopTriple(cn)
-	if ver != "5.11.3" || commit != "ecace0f7028166695994300182295329b8b95449" || release != int64(1794502169764) {
-		t.Fatalf("CN triple = %s/%s/%d，与 5.11.3 分发包不符", ver, commit, release)
+	if ver != "5.12.3" || commit != "ecf7b820832c1ea9d8139651012fe64f67514636" || release != int64(1796233767233) {
+		t.Fatalf("CN triple = %s/%s/%d，与 5.12.3 分发包不符", ver, commit, release)
 	}
 	fp := desktopFingerprint(cn)
 	if fp["ideVersion"] != ver || fp["extVersion"] != ver || fp["commit"] != commit || fp["releaseDate"] != release {
 		t.Fatalf("CN 指纹与三元组不一致: %#v", fp)
 	}
-	if ua := c.desktopUAFor(cn); ua != "WorkBuddy/5.11.3 WorkBuddy/5.11.3 CLI/2.176.0" {
+	if ua := c.desktopUAFor(cn); ua != "WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.176.0" {
 		t.Fatalf("CN desktop UA=%q", ua)
 	}
 	if got := desktopVersionFor(cn); got != ver {
