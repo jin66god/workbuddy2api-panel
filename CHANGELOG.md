@@ -2,62 +2,36 @@
 
 ### 修复
 
-- **UA 里的 CLI 段跟到 2.181.0**：5.12.3 分发包内置的 `@genie/agent-cli` 是 2.181.0
-  （取自客户端 `cli/package.json`），此前仍用旧值 2.176.0，会拼出官方不存在的
-  「客户端 5.12.3 + CLI 2.176.0」组合。聊天 UA、桌面端上报 UA 与登录站点的
-  国内版本表同批更新；国际版 5.11.7 仍为 2.176.0。
-
-## v1.28.8（2026-12-07）
-
-### 修复
-
-- **模型列表改为客户端口径**：接口返回里的 `data.models` 是全量表（国内 69 条），混着内部
-  档位别名（`auto` / `balanced-model` / `deep-model` / `fast-model` / `default-1.x`）、
-  代码补全模型（`codewise-*` / `completion-gf`）、实验版本（`hy4dev*` / `hy4ctrl`）与旧版
-  模型；客户端下拉框实际用的是 `data.agents` 的并集（国内 21 个）。现在按该并集列出可见
-  模型（实测国内 23 个，含试用横幅模型），被隐藏条目的能力信息保留，直接按 id 调用仍可用。
-- **补上「订阅优先」档位徽章**：此前只解析了优惠（限时免费 / 夜间折扣），没解析
-  `data.modelTiers`。现在把档位徽章与说明透出到 `/v1/models` 与面板模型页（实测国内命中
-  7 个模型，全部在客户端可选集内）。
-- **客户端版本段跟到 5.12.3**：聊天 UA、`X-IDE-Version`、`X-Client-Version` 与
-  `/v2/report` 三元组按 5.12.3 分发包取值（commit `ecf7b820…`、releaseDate
-  `1796233767233`，取自客户端 `cli/product.json`，与「关于」页一致）。
-
-### 其他
-
-- 新增档位/可见性单测与前端静态断言，模型列表与标签改动可回归。
-
-## v1.28.7（2026-12-07）
-
-### 修复
-
-- **去掉两条自造的设备标识头**：此前每条聊天与刷新请求都带 `X-Machine-ID` / `X-Session-ID`，
-  而官方客户端在任何路径都不发这两个头（设备标识在 `/v2/report` 的请求体里），是可一眼
-  判别的网关指纹。已删除，并加断言防止再被补回来。
-- **聊天专属头不再出现在其它接口上**：`Origin`、`Referer`、`Accept-Language`、
-  `X-Requested-With`、`X-CodeBuddy-Request` 原先放在共享头里、刷新与取目录请求也带；
-  真机只有聊天带 `X-Requested-With` 与 `X-CodeBuddy-Request`，其余路径一律没有浏览器语义头。
-- **`X-Product` 恒为 `SaaS`**：此前它被写成客户端名 `WorkBuddy`，与真机同名不同值；
-  产品名只应放在 `X-IDE-*`。
-- **计费与签到类请求的 UA 改为 `axios/1.16.1`**：真机这一类走浏览器库而不是客户端 SDK，
-  旧值 `WorkBuddy/<版本>` 与真机不符。
+- **出站请求头按真机形态重写**：去掉两条客户端从不发送的 `X-Machine-ID` / `X-Session-ID`
+  （设备标识在 `/v2/report` 的请求体里）；`Origin`、`Referer`、`Accept-Language`、
+  `X-Requested-With`、`X-CodeBuddy-Request` 不再出现在刷新、取目录等非聊天请求上；
+  `X-Product` 恒为 `SaaS`；计费与签到类 UA 改为 `axios/1.16.1`。
 - **补齐聊天链路的客户端指纹头**：`x-stainless-*` 八个、`X-Agent-Type` /
   `X-Agent-Intent` / `X-Agent-Runtime`、`X-Private-Data`、`acp-connection-id`、
-  `baggage`、`traceparent`、`b3`。企业号另补身份头 `X-Auth-Method` / `X-Id-Source` /
-  `X-Userinfo`；个人号三头全不发，与真机一致。
-- **会话 ID 形态纠正**：`X-Conversation-ID` / `acp-connection-id` 由 32 位无横线串改为
-  真机同形的 UUIDv7；`X-B3-SpanId` 改为独立随机，不再复用消息 ID 的时间前缀。
-- **国际版聊天 UA 品牌段纠正**：聊天 UA 首段恒为 `WorkBuddy/`，第二段才按域取品牌；
-  此前国际版首段也发 slug。RPC 层仍按真机保持「首段即 slug」。
-- **取模型目录的 UA 改为真机形态，可用模型明显增加**：`/v3/config` 原用
-  `CodeBuddyIDE/4.12.0 CodeBuddy/4.12.0`，该串在客户端分发包里并不存在。用真实国内账号
-  实测：真机形态返回 69 个模型，旧串只返回 28 个（缺 deepseek-r1、GLM-4.6、
-  GLM-5.0-Turbo、Kimi-K2.5 等 43 个）。改为 `WorkBuddy/<版本> CLI/<版本>` 后，网关侧
-  过滤可用的对话模型由约 28 个增至 59 个。
+  `baggage`、`traceparent`、`b3`；企业号另补 `X-Auth-Method` / `X-Id-Source` /
+  `X-Userinfo`（个人号三头全不发）。会话 ID 改为真机同形的 UUIDv7，
+  `X-B3-SpanId` 改为独立随机；国际版聊天 UA 首段纠正为 `WorkBuddy/`。
+- **取模型目录的 UA 改为真机形态**：原用的 `CodeBuddyIDE/4.12.0 CodeBuddy/4.12.0`
+  在客户端分发包里并不存在，且只返回 28 个模型；真机形态返回 69 个（缺的是
+  deepseek-r1、GLM-4.6、GLM-5.0-Turbo、Kimi-K2.5 等）。
+- **模型列表改为与客户端一致**：全量模型表混着内部档位别名（`auto` / `balanced-model` /
+  `deep-model` / `default-1.x`）、代码补全模型（`codewise-*` / `completion-gf`）、
+  实验版本（`hy4dev*` / `hy4ctrl`）与旧版模型；客户端下拉框用的是其中的 `agents`
+  分组。现在只列客户端能选的（国内实测 23 个，含试用模型），被隐藏条目的能力信息
+  保留，直接按 id 调用仍可用。
+- **补上「订阅优先」档位徽章**：此前只解析优惠（限时免费 / 夜间折扣），没解析
+  `modelTiers`；现在档位徽章与悬停说明出现在 `/v1/models` 与面板模型页（国内实测
+  命中 7 个模型，全部在客户端可选集内）。
+- **客户端版本段跟到 5.12.3，CLI 段跟到 2.181.0**：客户端版本、`X-IDE-Version`、
+  `X-Client-Version`、`/v2/report` 三元组（commit `ecf7b820…`、releaseDate
+  `1796233767233`）与登录站点的国内版本表同批更新；`CLI` 段取自分发包
+  `cli/package.json`（2.181.0），此前 2.176.0 会拼出官方不存在的组合。国际版 5.11.7
+  仍为 2.176.0。
 
 ### 其他
 
 - 新增 7 份真机请求头样本与逐名比对用例：多带一个头或漏带必带头，测试直接失败。
+- 新增档位 / 可见性单测与前端静态断言。
 
 ## v1.28.6（2026-12-06）
 
