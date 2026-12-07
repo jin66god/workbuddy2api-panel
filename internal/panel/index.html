@@ -14,6 +14,10 @@
   --ink: #e8ebf2; --ink-2: #a8b0c2; --ink-3: #6b7488;
   --accent: #5b7cfa; --accent-ink: #ffffff; --accent-soft: rgba(91,124,250,.13);
   --ok: #3ddc97; --ok-soft: rgba(61,220,151,.12);
+  /* 模型状态徽章配色（深色主题） */
+  --mb-free: #ff7b72; --mb-free-soft: rgba(255,123,114,.12);
+  --mb-night: #3fd0c9; --mb-night-soft: rgba(63,208,201,.12);
+  --mb-pro: #f5b544; --mb-pro-soft: rgba(245,181,68,.12);
   --warn: #f5b544; --warn-soft: rgba(245,181,68,.12);
   --bad: #f0655f; --bad-soft: rgba(240,101,95,.12);
   --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.5);
@@ -26,6 +30,9 @@
   --ink: #14171f; --ink-2: #545c6e; --ink-3: #8b93a5;
   --accent: #3d5fe0; --accent-ink: #ffffff; --accent-soft: rgba(61,95,224,.09);
   --ok: #0f9d63; --ok-soft: rgba(15,157,99,.1);
+  --mb-free: #c0392b; --mb-free-soft: rgba(192,57,43,.09);
+  --mb-night: #0f8a80; --mb-night-soft: rgba(15,138,128,.10);
+  --mb-pro: #b47611; --mb-pro-soft: rgba(180,118,17,.11);
   --warn: #b47611; --warn-soft: rgba(180,118,17,.11);
   --bad: #cf3b34; --bad-soft: rgba(207,59,52,.09);
   --shadow: 0 1px 2px rgba(16,20,32,.06), 0 8px 24px -14px rgba(16,20,32,.14);
@@ -368,6 +375,13 @@ label.fld > .hint { display: block; font-size: 11.5px; color: var(--ink-3); marg
 .tag.warn { background: var(--warn-soft); color: var(--warn); }
 .tag.bad { background: var(--bad-soft); color: var(--bad); }
 .tag.mute { background: var(--surface-2); color: var(--ink-3); border: 1px solid var(--line); }
+/* 模型状态徽章：沿用 .tag 药丸体系（高度/字号/圆角与既有标签完全一致），
+   只新增三种语义色；整组用 flex 换行，模型同时命中多个状态时不会挤模型名。 */
+.mbadges { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: 1px; }
+.tag.free, .tag.night, .tag.pro { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); }
+.tag.free { color: var(--mb-free); background: var(--mb-free-soft); }
+.tag.night { color: var(--mb-night); background: var(--mb-night-soft); }
+.tag.pro { color: var(--mb-pro); background: var(--mb-pro-soft); }
 .md-avail { flex: none; padding: 0 6px; font-size: 10.5px; line-height: 16px; }
 .rate-limits { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; min-width: 210px; }
 .rate-limit {

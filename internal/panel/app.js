@@ -764,20 +764,36 @@ function outCell(m, pr) {
    悬停带时段说明；无 factor 只有标签（错峰类）：牌价 + 标签。 */
 function rateCell(m) {
   const tip = m.promo_note ? ' title="' + esc(m.promo_note) + '"' : '';
-  // 档位徽章（data.modelTiers）：客户端模型选择器上的「订阅优先」，与促销标签并列。
-  const tier = m.tier_label
-    ? ' <span class="tag" title="' + esc(m.tier_hint || '') + '">' + esc(m.tier_label) + '</span>'
-    : '';
   if (m.promo_factor != null && m.promo_credits) {
     const base = m.credits ? ' <s style="color:var(--ink-3);font-size:11.5px">' + esc(m.credits) + '</s>' : '';
-    const label = m.promo_label ? ' <span class="tag ok">' + esc(m.promo_label) + '</span>' : '';
-    return '<span' + tip + ' style="cursor:help"><b>' + esc(m.promo_credits) + '</b>' + label + tier + base + '</span>';
+    return '<span' + tip + ' style="cursor:help"><b>' + esc(m.promo_credits) + '</b>' + base + '</span>';
   }
+  return m.credits ? esc(m.credits) : '—';
+}
+
+/* 模型状态徽章：按客户端模型选择器的口径——徽章跟在模型名后面，
+   价格单独在右侧，一行里不再堆药丸。三类状态各一色：
+   限时免费=红、夜间/限时折扣=青、订阅优先(Pro Only)=橙，其余中性。 */
+function modelBadgeKind(label) {
+  const s = String(label || '').toLowerCase();
+  if (!s) return '';
+  if (s.indexOf('免费') >= 0 || s.indexOf('free') >= 0) return 'free';
+  if (s.indexOf('折扣') >= 0 || s.indexOf('discount') >= 0) return 'night';
+  if (s.indexOf('订阅') >= 0 || s.indexOf('pro') >= 0) return 'pro';
+  return 'mute';
+}
+
+function modelBadges(m) {
+  const out = [];
   if (m.promo_label) {
-    return '<span' + tip + ' style="cursor:help">' + (m.credits ? esc(m.credits) : '—') +
-      ' <span class="tag warn">' + esc(m.promo_label) + '</span>' + tier + '</span>';
+    out.push('<span class="tag ' + modelBadgeKind(m.promo_label) + '"' +
+      (m.promo_note ? ' title="' + esc(m.promo_note) + '"' : '') + '>' + esc(m.promo_label) + '</span>');
   }
-  return (m.credits ? esc(m.credits) : '—') + tier;
+  if (m.tier_label) {
+    out.push('<span class="tag ' + modelBadgeKind(m.tier_label) + '"' +
+      (m.tier_hint ? ' title="' + esc(m.tier_hint) + '"' : '') + '>' + esc(m.tier_label) + '</span>');
+  }
+  return out.length ? '<span class="mbadges">' + out.join('') + '</span>' : '';
 }
 
 async function loadModels(force) {
@@ -946,9 +962,9 @@ function mdRowHtml(m, pr) {
   if (m.supports_tool_call) caps.push('<span class="tag warn">工具</span>');
   if (m.supports_images) caps.push('<span class="tag warn">视觉</span>');
   if (m.supports_reasoning && !m.can_disable_thinking) caps.push('<span class="tag warn">思考常开</span>');
-  const capHtml = caps.length ? '<div class="id" style="margin-top:2px">' + caps.join(' ') + '</div>' : '';
+  const capHtml = caps.length ? '<span class="mbadges">' + caps.join('') + '</span>' : '';
   const tip = m.description ? ' title="' + esc(m.description) + '"' : '';
-  return '<tr><td class="mark" aria-hidden="true"><i></i></td><td class="who"' + tip + '><div class="nm"><span class="mid">' + esc(m.id) + '</span>' + mdAvailabilityTag(m) + '</div><div class="id">' + esc(m.name || '') + '</div>' + capHtml + '</td>' +
+  return '<tr><td class="mark" aria-hidden="true"><i></i></td><td class="who"' + tip + '><div class="nm"><span class="mid">' + esc(m.id) + '</span>' + modelBadges(m) + mdAvailabilityTag(m) + '</div><div class="id">' + esc(m.name || '') + capHtml + '</div></td>' +
     '<td class="num">' + rateCell(m) + '</td>' +
     '<td>' + (m.default_effort ? '<span class="tag ok">' + esc(m.default_effort) + '</span>' : '<span style="color:var(--ink-3)">—</span>') + '</td>' +
     '<td class="efs" style="white-space:normal">' + effs + '</td>' +
