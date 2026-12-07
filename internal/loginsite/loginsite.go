@@ -42,11 +42,11 @@ const ClientUA = "CLI/" + ClientVersion + " CodeBuddy/" + ClientVersion
 //
 // 2026-10-30 拆包：cli/product.json genieVersion / package.json version
 // + resources/install-manifest.json appVersion 三处一致；内置 CLI 段随包走。
-// 国际侧 2026-12-02 按 5.11.7 分发包重采，内置 CLI 与国内同为 2.176.0。
+// 国内 2026-12-07 按 5.12.3 分发包更新（cli/package.json 2.181.0）；国际侧为 5.11.7 + 2.176.0。
 const (
-	ClientVersionWorkBuddyCN  = "5.11.3"
+	ClientVersionWorkBuddyCN  = "5.12.3"
 	ClientVersionWorkBuddyGL  = "5.11.7"
-	ClientVersionBuiltinCLICN = "2.176.0"
+	ClientVersionBuiltinCLICN = "2.181.0"
 	ClientVersionBuiltinCLIGL = "2.176.0"
 )
 

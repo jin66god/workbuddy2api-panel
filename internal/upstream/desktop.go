@@ -6,7 +6,7 @@
 // **不同的客户端指纹**：
 //
 //	POST https://copilot.tencent.com/v2/report        ← chatBase（CLI 上报走 billingBase）
-//	User-Agent: WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.176.0   ← 版本随分发包，按 realm 取
+//	User-Agent: WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0   ← 版本随分发包，按 realm 取
 //	X-Domain: copilot.tencent.com, X-Product: SaaS, X-User-Id: <uid>
 //	Body: [ {...event...} ]                           ← 数组
 //
@@ -75,7 +75,7 @@ func desktopTriple(a *auth.Auth) (ver, commit string, releaseDate int64) {
 
 // desktopUAFor 桌面端出站 UA：两段品牌一致，版本段与 CLI 段都随分发包走。
 //
-//	CN 5.12.3    → `WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.176.0`
+//	CN 5.12.3    → `WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0`
 //	global 5.11.7 → `workbuddy-ai/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0`
 func (c *Client) desktopUAFor(a *auth.Auth) string {
 	ver, _, _ := desktopTriple(a)

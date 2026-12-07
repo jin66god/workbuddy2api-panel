@@ -39,11 +39,11 @@ const (
 	defaultClientVersion = defaultClientVersionCN
 
 	// defaultCliVersionCN / defaultCliVersionGlobal 出站 UA 中 `CLI/<ver>` 段版本 =
-	// 各分发包内置的 @genie/agent-cli，**随包走、不是一个全局值**。国内 5.11.3 与
-	// 国际 5.11.7 两个分发包当前都带 2.176.0（国际真机 refresh 的 RPC UA 实测为
-	// `workbuddy-ai/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0`）。
+	// 各分发包内置的 @genie/agent-cli，**随包走、不是一个全局值**。国内 5.12.3 分发包
+	// 内置 2.181.0（2026-12-07 读客户端 cli/package.json：name=@genie/agent-cli、
+	// version=2.181.0）；国际 5.11.7 分发包实测为 2.176.0（真机 refresh RPC UA）。
 	// config upstream.cli_version 可覆盖（空 = 按 realm 取内置默认）。
-	defaultCliVersionCN     = "2.176.0"
+	defaultCliVersionCN     = "2.181.0"
 	defaultCliVersionGlobal = "2.176.0"
 	// defaultCliVersion CN 口径别名（兼容既有调用与测试）。
 	defaultCliVersion = defaultCliVersionCN
@@ -136,7 +136,7 @@ func (c *Client) cliVersion() string {
 }
 
 // cliVersionFor 按账号 realm 返回生效的 CLI 版本：显式配置优先，否则 global 用
-// 2.176.0、CN 用 2.176.0（CLI 版本随分发包走；当前两个分发包内置同版）。
+// 2.176.0、CN 用 2.181.0（CLI 版本随分发包走；两个分发包内置不同版）。
 func (c *Client) cliVersionFor(a *auth.Auth) string {
 	if c != nil && c.CliVersion != "" {
 		return c.CliVersion

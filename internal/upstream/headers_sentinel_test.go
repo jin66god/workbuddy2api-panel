@@ -41,25 +41,25 @@ func TestGlobalClientVersionMatchesPackage(t *testing.T) {
 
 // TestCNClientVersionMatchesLatest 断言国内版默认客户端版本与官方分发包一致
 // （2026-12-07 依据客户端「关于」页与 cli/product.json 的 genieVersion，同为 5.12.3；
-// 内置 CLI 段仍按分发包取值 2.176.0）。
+// 内置 CLI 段按 5.12.3 分发包的 cli/package.json 取 2.181.0）。
 // 单独钉住 CN 常量：此前只有 global 的断言，CN 被改回旧值 CI 仍全绿。
 func TestCNClientVersionMatchesLatest(t *testing.T) {
 	if defaultClientVersion != "5.12.3" {
 		t.Fatalf("defaultClientVersion=%q want 5.12.3", defaultClientVersion)
 	}
-	if defaultCliVersion != "2.176.0" {
-		t.Fatalf("defaultCliVersion=%q want 2.176.0", defaultCliVersion)
+	if defaultCliVersion != "2.181.0" {
+		t.Fatalf("defaultCliVersion=%q want 2.181.0", defaultCliVersion)
 	}
 	c := &Client{}
 	for _, a := range []*auth.Auth{nil, {Domain: "www.workbuddy.cn"}, {Domain: "www.codebuddy.cn"}} {
 		if got := c.clientVersionFor(a); got != "5.12.3" {
 			t.Fatalf("cn clientVersion=%q want 5.12.3 (domain=%v)", got, a)
 		}
-		if got := c.cliVersionFor(a); got != "2.176.0" {
-			t.Fatalf("cn cliVersion=%q want 2.176.0 (domain=%v)", got, a)
+		if got := c.cliVersionFor(a); got != "2.181.0" {
+			t.Fatalf("cn cliVersion=%q want 2.181.0 (domain=%v)", got, a)
 		}
 	}
-	// CLI 段随分发包走：国际版 5.11.7 分发包内置同为 2.176.0（真机 refresh RPC UA 实测）。
+	// CLI 段随分发包走：国际版 5.11.7 分发包内置仍为 2.176.0（真机 refresh RPC UA 实测）。
 	if got := c.cliVersionFor(&auth.Auth{Domain: "www.workbuddy.ai"}); got != "2.176.0" {
 		t.Fatalf("global cliVersion=%q want 2.176.0", got)
 	}

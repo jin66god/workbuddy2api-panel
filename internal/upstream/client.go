@@ -1018,7 +1018,7 @@ type Client struct {
 	// 空 = 内置默认（CN 5.11.3 / global 5.9.4）。
 	ClientVersion string
 
-	// CliVersion 出站 UA 中 `CLI/<ver>` 段版本。空 = 按域取内置默认（CN 2.176.0 / global 2.165.0）。
+	// CliVersion 出站 UA 中 `CLI/<ver>` 段版本。空 = 按域取内置默认（CN 2.181.0 / global 2.176.0）。
 	CliVersion string
 
 	// ClientName 用量归属头取值（X-Product / X-IDE-Name / X-IDE-Type / X-IDE-Version）。

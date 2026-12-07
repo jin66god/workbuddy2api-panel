@@ -160,12 +160,12 @@ func TestFetchModelsUsesConfiguredUA(t *testing.T) {
 // --- A 段：UA 对齐官方 WorkBuddy 三段式 ---
 
 // v3ProbeUAExpect /v3/config 真机形态 UA（两段、单品牌）。
-const v3ProbeUAExpect = "WorkBuddy/5.12.3 CLI/2.176.0"
+const v3ProbeUAExpect = "WorkBuddy/5.12.3 CLI/2.181.0"
 
 const (
-	defaultUAString   = "WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.176.0"
+	defaultUAString   = "WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0"
 	explicitString    = "MyCustomAgent/3.1"
-	clientVerUAString = "WorkBuddy/6.0.0 WorkBuddy/6.0.0 CLI/2.176.0"
+	clientVerUAString = "WorkBuddy/6.0.0 WorkBuddy/6.0.0 CLI/2.181.0"
 	// billing 层真机 UA 恒为浏览器 axios 的默认串，与客户端版本无关。
 	billingUAAxios       = "axios/1.16.1"
 	billingUAAgentString = "BillingAgent/1"
