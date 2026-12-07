@@ -60,8 +60,10 @@ func TestChatStreamConversationChannelHeaders(t *testing.T) {
 						if id != tc.meta.ConversationID {
 							t.Fatalf("explicit conversation ID changed: %q", id)
 						}
-					} else if len(id) != 32 || !validTraceID(id) || id == previousID {
-						t.Fatalf("fallback ID must be fresh 32 hex: %q (previous %q)", id, previousID)
+					} else if !isUUIDv7(id) || id == previousID {
+						// 真机 X-Conversation-ID 恒为带横线的 UUIDv7（见 session.NewTimeOrderedID）；
+						// 32 位无横线 hex 是与真机相反的形态。
+						t.Fatalf("fallback ID must be fresh UUIDv7: %q (previous %q)", id, previousID)
 					}
 					if tc.meta.ConversationRequestID != "" && h.Get("X-Conversation-Request-ID") != tc.meta.ConversationRequestID {
 						t.Fatal("explicit request ID changed")
@@ -74,4 +76,19 @@ func TestChatStreamConversationChannelHeaders(t *testing.T) {
 			})
 		}
 	}
+}
+
+// isUUIDv7 判定 36 字符、第 13 位版本号 7、第 17 位 RFC 4122 变体的 UUIDv7 形态。
+func isUUIDv7(s string) bool {
+	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {
+		return false
+	}
+	if s[14] != '7' {
+		return false
+	}
+	switch s[19] {
+	case '8', '9', 'a', 'b':
+		return true
+	}
+	return false
 }

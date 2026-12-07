@@ -154,7 +154,7 @@ func TestClientIdentityEscapeSwitch(t *testing.T) {
 		}
 	}
 	// 其余头不受影响（防止顺手把整段头集改没）。
-	if got.Get("X-CodeBuddy-Request") != "1" {
-		t.Error("X-CodeBuddy-Request 丢失：开关只应影响三头")
+	if got.Get("X-Product") != "SaaS" {
+		t.Error("X-Product 丢失：开关只应影响三头")
 	}
 }

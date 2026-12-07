@@ -48,7 +48,7 @@ func TestUserAgentDefaultEmptyKeepsClientUA(t *testing.T) {
 			call: func(c *Client) error {
 				return c.ReportChatActivity(&auth.Auth{AccessToken: "at", UID: "u1"}, "cid", "")
 			},
-			wantUA: "WorkBuddy/5.11.3",
+			wantUA: billingUAAxios,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -139,8 +139,8 @@ func TestFetchModelsUsesConfiguredUA(t *testing.T) {
 					t.Errorf("personal/models UA = %q want FetchAgent/2", got)
 				}
 			case strings.HasSuffix(r.URL.Path, "/v3/config"):
-				if got := r.Header.Get("User-Agent"); got != codeBuddyIDEUA {
-					t.Errorf("v3/config UA = %q want %s", got, codeBuddyIDEUA)
+				if got := r.Header.Get("User-Agent"); got != v3ProbeUAExpect {
+					t.Errorf("v3/config UA = %q want %s", got, v3ProbeUAExpect)
 				}
 				return jsonResp(200, `{"code":0,"data":{"models":[]}}`), nil
 			default:
@@ -159,12 +159,15 @@ func TestFetchModelsUsesConfiguredUA(t *testing.T) {
 
 // --- A 段：UA 对齐官方 WorkBuddy 三段式 ---
 
+// v3ProbeUAExpect /v3/config 真机形态 UA（两段、单品牌）。
+const v3ProbeUAExpect = "WorkBuddy/5.11.3 CLI/2.176.0"
+
 const (
-	defaultUAString      = "WorkBuddy/5.11.3 WorkBuddy/5.11.3 CLI/2.176.0"
-	explicitString       = "MyCustomAgent/3.1"
-	clientVerUAString    = "WorkBuddy/6.0.0 WorkBuddy/6.0.0 CLI/2.176.0"
-	billingUAWorkBuddy   = "WorkBuddy/5.11.3"
-	billingUACustomVer   = "WorkBuddy/6.0.0"
+	defaultUAString = "WorkBuddy/5.11.3 WorkBuddy/5.11.3 CLI/2.176.0"
+	explicitString  = "MyCustomAgent/3.1"
+	clientVerUAString = "WorkBuddy/6.0.0 WorkBuddy/6.0.0 CLI/2.176.0"
+	// billing 层真机 UA 恒为浏览器 axios 的默认串，与客户端版本无关。
+	billingUAAxios       = "axios/1.16.1"
 	billingUAAgentString = "BillingAgent/1"
 )
 
@@ -249,15 +252,15 @@ func TestUserAgentClientVersionOverride(t *testing.T) {
 	}
 }
 
-// TestBillingUA_WhenClientNameSet billing/checkin 路径：client_name 非空时用单段
-// `WorkBuddy/<clientVersion>`（不带 CLI 段，对齐官方 banner/check-in 显式头组）。
+// TestBillingUA_WhenClientNameSet billing/checkin 路径：UA 恒为 axios 默认串
+// （真机 billing 层走浏览器 axios 实例，与客户端 UA 完全不同）。
 func TestBillingUA_WhenClientNameSet(t *testing.T) {
 	a := &auth.Auth{AccessToken: "at", UID: "u1"}
 	// 默认 client_version → WorkBuddy/5.11.3
 	c := &Client{
 		HTTP: &http.Client{Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
-			if got := r.Header.Get("User-Agent"); got != billingUAWorkBuddy {
-				t.Errorf("billing UA = %q want %q (path=%s)", got, billingUAWorkBuddy, r.URL.Path)
+			if got := r.Header.Get("User-Agent"); got != billingUAAxios {
+				t.Errorf("billing UA = %q want %q (path=%s)", got, billingUAAxios, r.URL.Path)
 			}
 			return jsonResp(200, `{"code":0,"data":{"response":{"data":{"accounts":[{"PackageName":"x","CycleCapacitySize":100,"CycleCapacityUsed":0}]}}}}`), nil
 		})},
@@ -271,8 +274,8 @@ func TestBillingUA_WhenClientNameSet(t *testing.T) {
 	// 自定义 client_version → WorkBuddy/6.0.0
 	c2 := &Client{
 		HTTP: &http.Client{Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
-			if got := r.Header.Get("User-Agent"); got != billingUACustomVer {
-				t.Errorf("billing UA = %q want %q", got, billingUACustomVer)
+			if got := r.Header.Get("User-Agent"); got != billingUAAxios {
+				t.Errorf("billing UA = %q want %q", got, billingUAAxios)
 			}
 			return jsonResp(200, `{"code":0,"data":{"response":{"data":{"accounts":[{"PackageName":"x","CycleCapacitySize":100,"CycleCapacityUsed":0}]}}}}`), nil
 		})},
@@ -302,8 +305,8 @@ func TestBillingUA_WhenClientNameSet(t *testing.T) {
 	}
 }
 
-// TestBillingUA_WhenClientNameEmpty client_name 空 = 默认对齐官方桌面端：
-// billing UA 单段 WorkBuddy/<clientVersion>；显式 client_name="SaaS" 才不设 UA。
+// TestBillingUA_WhenClientNameEmpty client_name 空 = 默认 axios 串；
+// 显式 client_name="SaaS" 才不设 UA。
 func TestBillingUA_WhenClientNameEmpty(t *testing.T) {
 	a := &auth.Auth{AccessToken: "at", UID: "u1"}
 	var ua string
@@ -320,11 +323,11 @@ func TestBillingUA_WhenClientNameEmpty(t *testing.T) {
 	if _, _, err := c.UserResource(a); err != nil {
 		t.Errorf("userResource: %v", err)
 	}
-	if ua != "WorkBuddy/6.0.0" {
-		t.Errorf("billing UA = %q want WorkBuddy/6.0.0 (default desktop fingerprint)", ua)
+	if ua != billingUAAxios {
+		t.Errorf("billing UA = %q want %q (真机 billing 层恒 axios)", ua, billingUAAxios)
 	}
-	if got := c.billingUA(nil); got != "WorkBuddy/6.0.0" {
-		t.Errorf("billingUA() = %q want WorkBuddy/6.0.0", got)
+	if got := c.billingUA(nil); got != billingUAAxios {
+		t.Errorf("billingUA() = %q want %q", got, billingUAAxios)
 	}
 	// 显式 SaaS 还原旧行为（不设 UA）。
 	c.ClientName = "SaaS"

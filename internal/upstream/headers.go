@@ -1,10 +1,15 @@
 // Package headers 构造三类上游请求头（common / chat / billing / refresh）。
-// 规则来自 docs/api-reference.md §0/§4/§6。
+//
+// 头集的事实来源是真机抓包导出（testdata/official_*_head.txt），不是推理：
+// 客户端发什么就发什么——多一个头同样是指纹。headers_official_fixture_test.go
+// 用那几份样本逐名比对本文件产出的头集。
 package upstream
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"os"
 	"strings"
@@ -59,11 +64,37 @@ const (
 
 	originRefererCN     = "https://www.workbuddy.cn"
 	originRefererGlobal = "https://www.workbuddy.ai"
+
+	// 官方 chat 出站的自报 SDK / agent 段常量（真机样本 official_chat_head.txt 逐字）。
+	// 这些是 openai-node SDK 自动加的 x-stainless-* 头与业务语义头；网关是 Go 实现，
+	// 没有对应运行时，按真机值固定。客户端 node / SDK 升级时这几个常量要跟着更新。
+	clientArch    = "x64"
+	clientOS      = "Windows"
+	clientLang    = "js"
+	clientRuntime = "node"
+	clientNodeVer = "v22.21.1"
+	clientSDKVer  = "6.25.0"
+
+	agentTypeMain      = "main"
+	agentTypeAuxiliary = "auxiliary"
+	agentIntentCraft   = "craft"
+	agentRuntimeLocal  = "local-agent"
+)
+
+// AgentTypeMain / AgentTypeAuxiliary 供 ChatMeta.AgentType 使用：空串等价 main；
+// 网关自发/辅助调用（面板任务、夜猫子、摘要）填 auxiliary。
+const (
+	AgentTypeMain      = agentTypeMain
+	AgentTypeAuxiliary = agentTypeAuxiliary
 )
 
 // originRefererFor 按账号 realm / domain 返回 Origin/Referer 基础域：
 // global → 账号签发域（codebuddy.ai 或 workbuddy.ai，按 auth 文件 domain）；
 // cn（含全局开关未开）→ https://www.workbuddy.cn。
+//
+// **仅给需要浏览器语义的调用方**（活动上报 / web 层）。桌面端 RPC 层
+// （refresh / v3-config / chat / busy / report）真机一律不带 Origin/Referer，
+// CommonHeaders 不再注入它们。
 func originRefererFor(a *auth.Auth) string {
 	if a != nil && a.IsGlobal() {
 		if b := loginsite.BaseForDomain(a.DomainValue()); b != "" {
@@ -84,7 +115,7 @@ func (c *Client) clientVersion() string {
 }
 
 // clientVersionFor 按账号 realm 返回生效的客户端版本：显式配置优先，否则
-// global 用 5.9.4、CN 用 5.11.3（两版发版节奏不同）。
+// global 用 5.11.7、CN 用 5.11.3（两版发版节奏不同）。
 func (c *Client) clientVersionFor(a *auth.Auth) string {
 	if c != nil && c.ClientVersion != "" {
 		return c.ClientVersion
@@ -120,12 +151,6 @@ func (c *Client) cliVersionFor(a *auth.Auth) string {
 //
 // **两侧都发，只有产品段按 realm 分叉**：国内 applicationName 是驼峰 `WorkBuddy`，
 // 国际版是打包期改写后的小写 slug `workbuddy-ai`（与 UA 第二段同源）。
-//
-// 旧口径是「国际版一律不发」，理由建立在**版本**上——「国际版停在 5.9.4，app.asar
-// 里没有 proxy-env2 的 registerOutboundHeaderProvider」。国际版升到 5.11.7 后该前提
-// 消失：2026-12-02 国际版真机抓包 280/339 条带三头，取值恒为
-// `5.11.7 / windows / workbuddy-ai`，覆盖 chat、/v3/config、/v2/report、refresh、
-// billing、portal 全部 origin，与国内版的按 origin 注入行为一致。
 //
 // 覆盖范围：注入点在客户端共享 HTTP 层、按 origin 判定而非按路径，所以 RPC 族
 // （chat / refresh / v3-config / console / report / billing）全带——这也是把它放在
@@ -173,23 +198,48 @@ func (c *Client) dropClientIdentityHeaders(req *http.Request) {
 	req.Header.Del("X-Client-Product")
 }
 
-// defaultWorkBuddyUAFor 组装默认客户端出站 UA（官方桌面端 RestOperations 层形状）：
-// `WorkBuddy/<clientVersion> <platform>/<clientVersion> CLI/<cliVersion>`。
+// uaBrandFor 出站 UA 的品牌段：CN 驼峰 `WorkBuddy`，国际版打包期 slug `workbuddy-ai`。
+func uaBrandFor(a *auth.Auth) string {
+	if a != nil && a.IsGlobal() {
+		return "workbuddy-ai"
+	}
+	return "WorkBuddy"
+}
+
+// defaultWorkBuddyUAFor 组装 chat 链路的默认 UA（OpenAI SDK 的 buildUserAgent 形态）：
+// `WorkBuddy/<clientVersion> <brand>/<clientVersion> CLI/<cliVersion>`。
 //
-// 品牌段按 realm 切换（2026-10-20 双版本真机抓包，同机同代理）：
-//   - CN 5.11.3：`WorkBuddy/5.11.3 WorkBuddy/5.11.3 CLI/2.176.0`（驼峰原样）；
-//   - global 5.9.4：`workbuddy-ai/5.9.4 workbuddy-ai/5.9.4 CLI/2.165.0`（小写连字符，
-//     来自归档时 productName 的 slug 化）。
-//
-// 两版规则不同：曾把 global 写成 `WorkBuddy AI`（旧逆向证据）或把 CN 也套成 slug，
-// 都与当前分发包不符，是上游「非官方客户端」判定的候选指纹。
+// **首段恒为驼峰 WorkBuddy**，第二段才按 realm 取品牌：真机两族并存是官方形态
+// （CN → `WorkBuddy/… WorkBuddy/…`；global → `WorkBuddy/… workbuddy-ai/…`）。
+// RPC 层才是首段即 slug（见 rpcUAFor）。旧实现让 global 的 chat 首段也发 slug，
+// 与真机不符——整条链路的品牌段错位比单点版本落后更容易被识别。
 func (c *Client) defaultWorkBuddyUAFor(a *auth.Auth) string {
 	ver := c.clientVersionFor(a)
 	cli := c.cliVersionFor(a)
-	if a != nil && a.IsGlobal() {
-		return "workbuddy-ai/" + ver + " workbuddy-ai/" + ver + " CLI/" + cli
+	return "WorkBuddy/" + ver + " " + uaBrandFor(a) + "/" + ver + " CLI/" + cli
+}
+
+// rpcUAFor 桌面端 RPC/REST 层（refresh / report / busy / v3-config / billing）UA：
+// 首段即品牌 slug（`<brand>/<ver> <brand>/<ver> CLI/<cli>`）。
+// CN 下与 chat 形态同值，只有 global 会分叉。
+func (c *Client) rpcUAFor(a *auth.Auth) string {
+	if c != nil && c.UserAgent != "" {
+		return c.UserAgent
 	}
-	return "WorkBuddy/" + ver + " WorkBuddy/" + ver + " CLI/" + cli
+	ver := c.clientVersionFor(a)
+	brand := uaBrandFor(a)
+	return brand + "/" + ver + " " + brand + "/" + ver + " CLI/" + c.cliVersionFor(a)
+}
+
+// v3ProbeUA /v3/config 目录探测的 UA：真机形态（两段、单品牌）。
+//
+// 2026-12-07 用真实国内账号实测（同一 token，仅改 UA）：真机形态返回 69 个模型，
+// 而旧的 IDE 串 `CodeBuddyIDE/4.12.0 CodeBuddy/4.12.0` 只返回 28 个（少 deepseek-r1 /
+// GLM-4.6 / GLM-5.0-Turbo / Kimi-K2.5 等 43 个），三段式与两段式结果一致。
+// 旧结论「IDE UA 才能拿到完整能力」在 5.11.3 上已不成立，且该串在 WorkBuddy 分发包里
+// 根本不存在——既是自造指纹，又少给模型。
+func (c *Client) v3ProbeUA(a *auth.Auth) string {
+	return "WorkBuddy/" + c.clientVersionFor(a) + " CLI/" + c.cliVersionFor(a)
 }
 
 // defaultWorkBuddyUA 返回 CN 形态的默认 UA（默认账号形态即 CN，零回归兼容既有调用/测试）。
@@ -197,10 +247,8 @@ func (c *Client) defaultWorkBuddyUA() string {
 	return c.defaultWorkBuddyUAFor(nil)
 }
 
-// userAgent 返回当前出站 UA（客户端出站路径：chat/refresh/FetchModels）。
-// 优先级：Client.UserAgent（config user_agent）显式覆盖 > 按账号 realm 的默认 WorkBuddy 三段式。
-// 显式覆盖兼容既有覆盖逻辑：用户配了即以用户值为准（自定义品牌/版本），
-// 未配则走官方桌面端默认形态（global 换 `WorkBuddy AI` 平台段）。
+// userAgent 返回当前出站 UA（chat / FetchModels 路径）。
+// 优先级：Client.UserAgent（config user_agent）显式覆盖 > 按账号 realm 的默认 chat UA。
 func (c *Client) userAgent(a *auth.Auth) string {
 	if c != nil && c.UserAgent != "" {
 		return c.UserAgent
@@ -208,14 +256,16 @@ func (c *Client) userAgent(a *auth.Auth) string {
 	return c.defaultWorkBuddyUAFor(a)
 }
 
-// billingUA 白名单类（billing/checkin/banner）出站 UA：单段 `WorkBuddy/<clientVersion>`
-// （官方 banner 显式覆写形态，不带 CLI 段）。默认生效（伪造官方桌面端指纹）；
-// 显式 client_name="SaaS" 才不设 UA（还原旧行为，Go 默认 UA）。
+// billingUA 白名单类（billing/checkin/banner）出站 UA：**恒为 axios 默认串**。
+//
+// 真机实测（两版 21/21 条）billing 层走的不是 SDK 客户端而是浏览器 axios 实例，
+// UA 就是 `axios/1.16.1`。旧实现发 `WorkBuddy/<ver>` 属「按客户端 UA 推理」的产物，
+// 与真机不符。显式 client_name="SaaS" 时不设 UA（保留既有逃生开关）。
 func (c *Client) billingUA(a *auth.Auth) string {
 	if c == nil || c.attributionClientName() == "SaaS" {
 		return ""
 	}
-	return "WorkBuddy/" + c.clientVersionFor(a)
+	return "axios/1.16.1"
 }
 
 // resolveDeviceToken 解析本次请求的 X-Device-Token 取值。
@@ -241,61 +291,28 @@ func (c *Client) injectDeviceToken(req *http.Request, a *auth.Auth) {
 	}
 }
 
-// deriveAccountStableID 按 uid + 用途盐稳定派生 36 hex 设备/会话标识。
-// 跨重启稳定（固定盐 "wb2a:"，不随进程换——这是与 session 包派生盐的本质差异：
-// 那是会话键维度的进程级随机盐，重启换新；本函数是账号维度，必须跨重启恒定）、
-// 账号间互异（uid 不同则不同）、同 uid 同用途恒同值（幂等）。用 sha256 与项目
-// 既有派生（session/ids.go、cache_key.go）保持一致；截 36 hex 提供更长熵。
+// CommonHeaders 设置 RPC/REST 层共享的请求头。
 //
-// 两个用途：
-//   - purpose="machine" → X-Machine-ID（设备级，跨会话稳定）
-//   - purpose="session" → X-Session-ID（账号固定会话，跨重启稳定）
-//
-// 与 injectDeviceToken 的 X-Device-Token 并存不冲突：那是登录时上游签发的
-// 真实设备令牌（有则发，权威）；本对头是「每账号一台固定虚拟设备」的稳定指纹，
-// 防多号被上游按设备指纹缺失/漂移关联风控。两者是不同头族，官方桌面端都发。
-func deriveAccountStableID(uid, purpose string) string {
-	sum := sha256.Sum256([]byte("wb2a:" + purpose + ":" + uid))
-	return hex.EncodeToString(sum[:18]) // 36 hex chars
-}
-
-// injectAccountStableHeaders 在 req 注入 X-Machine-ID / X-Session-ID：按 uid 稳定
-// 派生，跨重启固定、账号间互异。uid 为空时不注入（匿名请求无设备标识，上游不要求）。
-func (c *Client) injectAccountStableHeaders(req *http.Request, a *auth.Auth) {
-	if a == nil || a.UID == "" {
-		return
-	}
-	req.Header.Set("X-Machine-ID", deriveAccountStableID(a.UID, "machine"))
-	req.Header.Set("X-Session-ID", deriveAccountStableID(a.UID, "session"))
-}
-
-// CommonHeaders 设置所有 API 共享的请求头。
+// 真机形态（official_report_cn_head.txt / official_v3config_head.txt 逐名）：
+//   - Accept 宽松值 `application/json, text/plain, */*`
+//   - X-Product 恒 SaaS（SKU 段；产品名在 X-IDE-* 与 UA）
+//   - UA 走 RPC 形态（首段即品牌 slug）
+//   - **不发** Origin / Referer / Accept-Language / X-Requested-With /
+//     X-CodeBuddy-Request / X-Machine-ID / X-Session-ID——RPC 层真机一个都没有，
+//     这几个头只在 chat 链路出现（见 ChatHeaders）。
 func (c *Client) CommonHeaders(req *http.Request, a *auth.Auth) {
 	req.Header.Set("Content-Type", "application/json")
-	// Accept 非流式默认 application/json（D6：去掉宽松的 text/plain, */*）。
-	// chat 流式路径在 ChatHeaders 覆盖为 event-stream。
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("X-Requested-With", "XMLHttpRequest")
-	origin := originRefererFor(a)
-	req.Header.Set("Origin", origin)
-	req.Header.Set("Referer", origin+"/")
-	req.Header.Set("User-Agent", c.userAgent(a))
-	// X-Client-*：桌面端共享 HTTP 层按 origin 注入的身份三头（按 realm 隔离，
-	// 国际版不发）。放在 CommonHeaders 是因为 chat / refresh / v3-config / console
-	// 各族都从这里起头，一处覆盖 RPC 层全部路径。
+	req.Header.Set("Accept", "application/json, text/plain, */*")
+	req.Header.Set("X-Product", "SaaS")
+	req.Header.Set("User-Agent", c.rpcUAFor(a))
 	c.injectClientIdentityHeaders(req, a)
-	// X-CodeBuddy-Request: 1（官方客户端风控闸门头，所有 API 请求必带，D1）。
-	req.Header.Set("X-CodeBuddy-Request", "1")
-	// Accept-Language 按 realm 切（D5）：CN zh-CN，global en-US。官方客户端按账号域
-	// 发对应语言标识，对齐避免上游风控按语言缺失误判。
-	req.Header.Set("Accept-Language", acceptLanguageFor(a))
-	// X-Machine-ID / X-Session-ID：按 uid 稳定派生的账号级设备头（见
-	// injectAccountStableHeaders）。注入在 CommonHeaders——chat 经 ChatHeaders
-	// 叠加 CommonHeaders 天然继承；billing 域另行注入，全出站覆盖。
-	c.injectAccountStableHeaders(req, a)
 }
 
-// acceptLanguageFor 按账号 realm 返回 Accept-Language：global → en-US，cn → zh-CN。
+// acceptLanguageFor 按账号 realm 返回 Accept-Language。
+//
+// **出站已不再调用**：真机桌面端 RPC 层（chat / refresh / v3-config / busy /
+// report / billing）全部不发 Accept-Language，只有浏览器 web 层才由 Chromium 自动带。
+// 旧实现按 realm 臆测 zh-CN / en-US，实测不成立。保留函数供将来 web 层复用。
 func acceptLanguageFor(a *auth.Auth) string {
 	if a != nil && a.IsGlobal() {
 		return "en-US"
@@ -304,23 +321,84 @@ func acceptLanguageFor(a *auth.Auth) string {
 }
 
 // injectCodeBuddyRequest 在 req 注入 X-CodeBuddy-Request: 1。
-// billing 域未走 CommonHeaders，单独注入保证全出站覆盖（D1）。
+// **仅 chat 路径调用**：真机只有 /v2/chat/completions 带该头，其余业务路径一条都没有。
 func (c *Client) injectCodeBuddyRequest(req *http.Request) {
 	req.Header.Set("X-CodeBuddy-Request", "1")
+}
+
+// injectIdentityHeaders 注入官方客户端的身份头族（X-Auth-Method / X-Id-Source / X-Userinfo）。
+//
+// 三个头都按账号形态**条件发送**，不是常量。客户端 runIdentityHeaders() 等价于：
+//
+//	有 uid        → X-User-Id = uid（在调用方设置）
+//	有 idSource   → X-Id-Source = idSource
+//	有 enterprise → X-Enterprise-Id（在调用方设置）
+//	有 enterprise 且 tokenSource 非空 → X-Auth-Method = tokenSource
+//	有 uid 且（enterprise 或 idSource）→ X-Userinfo = base64(JSON{uin, owner_uin?, id_source?, token_source?})
+//
+// X-Userinfo 的每一段都是条件拼接：缺哪个字段就不出现该键，而不是写空串。
+// 个人号（无企业 ID、无 id_source）三头全不发——与真机一致，补空值反而是伪造指纹。
+func (c *Client) injectIdentityHeaders(req *http.Request, a *auth.Auth) {
+	if a == nil || a.UID == "" {
+		return
+	}
+	enterprise := strings.TrimSpace(a.EnterpriseID)
+	method := a.TokenSource()
+	idSource := a.IdSource()
+	if idSource != "" {
+		req.Header.Set("X-Id-Source", idSource)
+	}
+	if enterprise == "" && idSource == "" {
+		return
+	}
+	if enterprise != "" && method != "" {
+		req.Header.Set("X-Auth-Method", method)
+	}
+	payload := map[string]any{"uin": a.UID}
+	if enterprise != "" {
+		payload["owner_uin"] = enterprise
+	}
+	if idSource != "" {
+		payload["id_source"] = idSource
+	}
+	if enterprise != "" && method != "" {
+		payload["token_source"] = method
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	req.Header.Set("X-Userinfo", base64.StdEncoding.EncodeToString(raw))
+}
+
+// privateDataHeaderValue 出站 X-Private-Data 取值。
+//
+// 客户端逻辑：开了模型优化 → 声明 false（允许用于改进）；企业版或用户关掉优化 → true。
+// 真机：国内个人号 `false`；国际版发行版默认关优化 → `true`；企业版 `true`。
+func privateDataHeaderValue(a *auth.Auth) string {
+	if a == nil {
+		return "false"
+	}
+	if a.IsEnterprise() || a.IsGlobal() {
+		return "true"
+	}
+	return "false"
 }
 
 // ChatMeta 一次 chat 出站的会话头族元数据（issue #35：后台按 X-Conversation-Request-ID
 // 聚合请求，官方客户端一次 user send 内所有 tool call/重试/换号复用同一个 ID）。
 // handler 在轮转循环外生成 conversationID / conversationRequestID，循环内每次出站
-// 复用同值；TraceID 透传入站值（空 = 回落 conversationRequestID）。
+// 复用同值；TraceID 透传入站值（空 = 按会话源派生）。
 // messageID（消息级，每条独立）由 ChatHeaders 内部生成，无需外部可见。
 type ChatMeta struct {
-	ConversationID        string // X-Conversation-ID：透传入站值，空则生成请求级兜底
+	ConversationID        string // X-Conversation-ID：透传入站值，空则按会话源派生
 	ConversationRequestID string // X-Conversation-Request-ID / X-Root-Request-ID：聚合主键，必发
-	// ConvSource 粘性会话键（调用方的 bindKey）：链路 trace / 父 span 的派生源。
+	// ConvSource 粘性会话键（调用方的 bindKey）：链路 trace / 父 span / acp 的派生源。
 	// 同会话恒定、跨会话与跨账号互不相同；空则退回 ConversationID，再空则随机。
 	ConvSource string
 	TraceID    string // X-Trace-ID：入站透传值优先；空则按 (uid, 会话源) 派生
+	// AgentType X-Agent-Type 场景枚举：空 = main（用户主对话）。网关自发/辅助调用填 auxiliary。
+	AgentType string
 	// HeaderBudget 本次尝试「等到响应头」的预算上限（0 = 不额外约束，仍受
 	// ResponseHeaderTimeout 约束）。网关按客户端剩余 deadline 收敛后传入，
 	// 避免客户端只剩几秒时还按 120s 硬等——那样用户只会拿到无信息量的 499。
@@ -328,15 +406,17 @@ type ChatMeta struct {
 	HeaderBudget time.Duration
 }
 
-// ChatHeaders 在 common 之上加 chat 专属的账号头。
-// 缺省字段用 X-No-* 约定（与 CodeBuddy 官方 CLI 一致）。
+// ChatHeaders 在 common 之上加 chat 专属头族。
+// 缺省字段用 X-No-* 约定（仅 Authorization / User-Id 两条，与真机一致）。
 // clientIP 为本次请求的客户端 IP（按参数传递，不读共享字段——避免并发串扰）；
 // PassthroughIP=false 或 clientIP 为空时不注入 IP 头。
-// meta 为会话头族元数据（纯新增，不改既有头），见 injectConversationHeaders。
 func (c *Client) ChatHeaders(req *http.Request, a *auth.Auth, clientIP string, meta ChatMeta) {
 	c.CommonHeaders(req, a)
-	// chat 流式 Accept 覆盖 CommonHeaders 的非流式默认（D6）。
-	req.Header.Set("Accept", "application/json, text/event-stream")
+	// chat 与 RPC 层的差异（真机逐头）：Accept 只发 application/json（照样收 SSE）；
+	// 带 X-Requested-With；UA 首段恒驼峰（见 defaultWorkBuddyUAFor）。
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	req.Header.Set("User-Agent", c.userAgent(a))
 	// AccessToken 加锁快照：keepalive 定时刷新会在 a.mu 内改写它，锁外直读构成数据竞争
 	// （见 auth.AccessTokenValue 注释）。
 	if at := a.AccessTokenValue(); at != "" {
@@ -355,92 +435,96 @@ func (c *Client) ChatHeaders(req *http.Request, a *auth.Auth, clientIP string, m
 		req.Header.Set("X-No-User-Id", "true")
 	}
 	// 安全红线：绝不在 chat 请求里携带 X-Refresh-Token。
-	// 企业与域头按 realm 分发：CN 走既有分支（EnterpriseID/Domain 原样透传，缺省 X-No-*）；
-	// global 账号由 injectGlobalChatHeaders 统一覆写为国际客户端形态
-	// （X-No-Enterprise-Id=1 声明无企业 + X-Domain=www.workbuddy.ai 声明国际版域），
-	// 且不回退 X-Domain 到登录会话原值——对齐 intl 项目出站头。
+	// 企业/域头：**只发有值的**。真机个人号两个方向都不发 X-No-Enterprise-Id /
+	// X-No-Department-Info（那是 CodeBuddy CLI 的约定，不是 WorkBuddy 桌面端形态）。
 	if a != nil && !a.IsGlobal() {
 		if a.EnterpriseID != "" {
 			req.Header.Set("X-Enterprise-Id", a.EnterpriseID)
-		} else {
-			req.Header.Set("X-No-Enterprise-Id", "true")
 		}
-		if d := a.DomainValue(); d != "" {
-			req.Header.Set("X-Domain", d)
-		} else {
-			req.Header.Set("X-No-Department-Info", "true")
-		}
+		// X-Domain 必发裸主机名：真机 chat 恒带 `X-Domain: www.workbuddy.cn`，
+		// auth 文件没写 domain 时按 chat base 的主机回落——缺该头同样是可判别形态。
+		req.Header.Set("X-Domain", c.chatHost(a))
 	} else {
 		c.injectGlobalChatHeaders(req, a)
 	}
-	// 用量归属头：默认伪造 WorkBuddy 桌面端指纹（client_name="SaaS" 还原旧行为）。
+	// 用量归属头：X-Product 恒 SaaS，X-IDE-* 承载产品名与版本。
 	c.injectAttribution(req, a)
+	// X-Private-Data：企业版 / 国际版发行版默认关模型优化 → true；国内个人号 → false。
+	req.Header.Set("X-Private-Data", privateDataHeaderValue(a))
+	// 身份头族（X-Auth-Method / X-Id-Source / X-Userinfo）：个人号三头全不发。
+	c.injectIdentityHeaders(req, a)
 	// 客户端 IP 透传（仅 PassthroughIP=true 且本次请求带 IP）。
 	c.injectClientIP(req, clientIP)
 	// 设备风控头：auth 每号 > config 全局 > 文件兜底；空则不注入。
 	c.injectDeviceToken(req, a)
-	// 会话头族（对话/请求/消息/B3 链路），见 injectConversationHeaders。
+	// 会话头族（对话/请求/消息/B3/ACP/baggage），见 injectConversationHeaders。
 	uid := ""
 	if a != nil {
 		uid = a.UID
 	}
-	c.injectConversationHeaders(req, meta, uid)
+	c.injectConversationHeaders(req, uid, meta)
+	// SDK / agent 段指纹头（x-stainless-* / x-agent-type / x-agent-intent）。
+	c.injectClientSDKHeaders(req, meta.AgentType)
+	// X-CodeBuddy-Request：真机仅 chat 携带。
+	c.injectCodeBuddyRequest(req)
+	// X-Agent-Runtime：桌面端本地对话恒为 local-agent。
+	req.Header.Set("X-Agent-Runtime", agentRuntimeLocal)
+	// baggage：W3C 传播头，与同请求的会话 ID 保持一致。
+	c.injectBaggage(req, meta)
 }
 
-// injectGlobalChatHeaders global 账号（无企业 ID）的 chat 专属声明头，对齐 intl 项目
-// （ANALYSIS-global-chat-solutions.md）：
-//   - X-No-Enterprise-Id: 1  个人账号无企业 ID，显式声明（避免上游按缺省/可疑判定）
-//   - X-Domain: www.workbuddy.ai  显式声明国际版域（与 Origin/Referer 同域）
-//   - X-Private-Data: true  官方客户端 chat 必发（2026-10-20 真机抓包）
+// injectGlobalChatHeaders global 账号的 chat 域声明头。
 //
-// 仅 global realm 注入；CN 账号走既有 X-No-Department-Info 等分支，零回归。
+// 只发 X-Domain：真机国际版个人号不发 X-No-Enterprise-Id（旧实现按 CLI 约定补的
+// 哨兵头）。域取 chat base 主机名，保证与请求实际落点一致。
 func (c *Client) injectGlobalChatHeaders(req *http.Request, a *auth.Auth) {
 	if a == nil || !a.IsGlobal() {
 		return
 	}
-	req.Header.Set("X-No-Enterprise-Id", "true")
-	req.Header.Set("X-Domain", "www.workbuddy.ai")
-	req.Header.Set("X-Private-Data", "true")
+	req.Header.Set("X-Domain", c.chatHost(a))
 }
 
 // injectConversationHeaders 注入官方客户端会话头族（issue #35 后台聚合）。
 // 头族分四层，各司其职：
-//   - X-Conversation-ID：优先透传调用方的会话 ID；缺失时生成请求级兜底。
+//   - X-Conversation-ID：优先透传调用方的会话 ID；缺失时按会话源派生稳定的
+//     UUIDv7（真机恒为 `01a1815d-…` 时间有序形态；32 位无横线串是相反的形态）。
 //     国际版渠道校验要求三个 X-Conversation-* 头齐全，缺任一个会报
-//     400 code=11128 "conversation id missing"（issue #187 / #188）。
+//     400 code=11-128 "conversation id missing"（issue #187 / #188）。
 //   - X-Conversation-Request-ID：**对话轮级聚合主键**，必发。一次 user send 内的
 //     所有 tool call/重试/换号/降级复用同一个 → 后台按它聚合成一条（不再碎片化）。
 //   - X-Conversation-Message-ID = X-Request-ID：消息级，每条独立（32 位 hex）。
 //   - X-Root-Request-ID：= conversationRequestID（根请求追踪）。
 //   - X-Trace-ID：入站透传优先；否则按 (uid, 会话源) 派生 32 hex，**同会话恒定**。
-//   - X-B3-TraceId / X-B3-SpanId / X-B3-ParentSpanId / X-B3-Sampled：链路族。B3 规范
-//     只认 16/32 hex TraceId 与 16 hex SpanId；trace 跟随 X-Trace-ID，父 span 同会话
-//     恒定、span 每次调用新值（见 sessionTraceID / sessionParentSpanID）。
-func (c *Client) injectConversationHeaders(req *http.Request, meta ChatMeta, uid string) {
+//   - X-B3-* / b3 / traceparent：链路族，trace 跟随 X-Trace-ID，父 span 同会话恒定、
+//     span 每次调用新值。
+//   - acp-connection-id：客户端标准出站头族成员，同 (账号, 会话) 稳定的 UUIDv7。
+func (c *Client) injectConversationHeaders(req *http.Request, uid string, meta ChatMeta) {
 	convReqID := meta.ConversationRequestID
 	if convReqID == "" {
 		// 零值 meta（直接调 ChatHeaders 的调用方/测试）也要保证聚合主键必发：
 		// 本级补一个 32 hex，调用方（handler）已生成稳定的不走到这里。
 		convReqID = session.NewMessageID()
 	}
+	// convSrc 网关的粘性会话键：会话级稳定值的唯一来源。
+	convSrc := conversationSource(meta)
 	messageID := session.NewMessageID()
-	conversationID := meta.ConversationID
-	if conversationID == "" {
-		conversationID = session.NewMessageID()
+	switch {
+	case meta.ConversationID != "":
+		req.Header.Set("X-Conversation-ID", meta.ConversationID)
+	case convSrc != "":
+		// 客户端没声明会话：用与 prompt_cache_key 同源的 uid 隔离键派生，
+		// 同会话稳定、跨账号互不相同。
+		req.Header.Set("X-Conversation-ID", buildTimeOrderedUUID(uid, convSrc, ""))
+	default:
+		req.Header.Set("X-Conversation-ID", session.NewTimeOrderedID())
 	}
-	req.Header.Set("X-Conversation-ID", conversationID)
 	req.Header.Set("X-Conversation-Request-ID", convReqID)
 	req.Header.Set("X-Conversation-Message-ID", messageID)
 	req.Header.Set("X-Request-ID", messageID)
 	req.Header.Set("X-Root-Request-ID", convReqID)
-	// convSrc 网关的粘性会话键：会话级稳定值的唯一来源。
-	convSrc := conversationSource(meta)
 	// X-Trace-ID 与 request id **互不回落**：真机 X-Trace-ID 恒为一条独立 32 hex，
 	// 与 X-Conversation-Request-ID（时间有序 ID）从无相等；空则回落它会让两族头
 	// 恒等，是「网关自造」的可见痕迹。
-	// 2026-12-02 真机抓包（11 条 chat flow 跨 2 个会话）进一步确认：**trace 与父 span
-	// 都是会话级常量，只有 span 每次调用新值**。此前每请求新造 trace，等于把同一条
-	// 用户链路在上游拆成 N 条互不相干的链路。
 	traceID := effectiveTraceID(uid, meta)
 	req.Header.Set("X-Trace-ID", traceID)
 	b3Trace := traceID
@@ -449,15 +533,65 @@ func (c *Client) injectConversationHeaders(req *http.Request, meta ChatMeta, uid
 	}
 	req.Header.Set("X-B3-TraceId", b3Trace)
 	// SpanId 每次调用独立随机：真机同会话内逐次变化，且与 trace/request 无关系。
-	req.Header.Set("X-B3-SpanId", session.NewMessageID()[:16])
+	spanID := session.NewSpanID()
+	req.Header.Set("X-B3-SpanId", spanID)
 	// ParentSpanId 同会话恒定：真机挂在会话上下文上（auxiliary 与 main 混发也共用）。
+	parentSpanID := ""
 	if convSrc != "" {
-		req.Header.Set("X-B3-ParentSpanId", sessionParentSpanID(uid, convSrc))
+		parentSpanID = sessionParentSpanID(uid, convSrc)
 	} else {
 		// 无会话源（零值 meta / 面板任务）：没有「会话」可挂，退回独立随机值。
-		req.Header.Set("X-B3-ParentSpanId", session.NewMessageID()[:16])
+		parentSpanID = session.NewSpanID()
 	}
+	req.Header.Set("X-B3-ParentSpanId", parentSpanID)
 	req.Header.Set("X-B3-Sampled", "1")
+	// B3 单头与 W3C traceparent：真机两版都双发（只有三件套才是残缺形态）。
+	req.Header.Set("b3", b3Trace+"-"+spanID+"-1-"+parentSpanID)
+	req.Header.Set("traceparent", "00-"+b3Trace+"-"+spanID+"-01")
+	// acp-connection-id：同 (账号, 会话) 稳定的客户端同形态 UUIDv7。
+	if convSrc != "" {
+		req.Header.Set("acp-connection-id", buildTimeOrderedUUID(uid, convSrc, "acp"))
+	} else {
+		req.Header.Set("acp-connection-id", session.NewTimeOrderedID())
+	}
+}
+
+// injectClientSDKHeaders 注入 x-stainless-* 与 x-agent-* 两族出站头。
+// 仅在 chat 路径调用（billing / checkin 等 REST 域没有真机对照证据，不臆造）。
+func (c *Client) injectClientSDKHeaders(req *http.Request, agentType string) {
+	if agentType == "" {
+		agentType = agentTypeMain
+	}
+	req.Header.Set("X-Agent-Type", agentType)
+	req.Header.Set("X-Agent-Intent", agentIntentCraft)
+	req.Header.Set("x-stainless-lang", clientLang)
+	req.Header.Set("x-stainless-package-version", clientSDKVer)
+	req.Header.Set("x-stainless-os", clientOS)
+	req.Header.Set("x-stainless-arch", clientArch)
+	req.Header.Set("x-stainless-runtime", clientRuntime)
+	req.Header.Set("x-stainless-runtime-version", clientNodeVer)
+	req.Header.Set("x-stainless-retry-count", "0")
+}
+
+// injectBaggage 注入 W3C `baggage` 头，对齐客户端 chat 出站形态。
+//
+// 真机逐字（main 与 auxiliary 两条链同形，只有 4 个成员且两个 buddy 键留空值）：
+//
+//	baggage: buddyId=,buddyName=,codebuddy.session_id=<X-Conversation-ID>,
+//	         codebuddy.conversation_request_id=<X-Conversation-Request-ID>
+//
+// 成员集合本身就是可比对的形态，多补成员反而不一致。
+func (c *Client) injectBaggage(req *http.Request, meta ChatMeta) {
+	conv := meta.ConversationID
+	if conv == "" {
+		conv = req.Header.Get("X-Conversation-ID")
+	}
+	reqID := meta.ConversationRequestID
+	if reqID == "" {
+		reqID = req.Header.Get("X-Conversation-Request-ID")
+	}
+	req.Header.Set("baggage", "buddyId=,buddyName=,codebuddy.session_id="+conv+
+		",codebuddy.conversation_request_id="+reqID)
 }
 
 // conversationSource 本次请求的会话派生源：粘性会话键优先，其次入站会话 ID。
@@ -523,21 +657,19 @@ func (c *Client) attributionClientName() string {
 // injectAttribution 注入用量归属头（X-Agent-Purpose / X-IDE-* / X-Product）。
 // 仅在 chat/completions 路径生效（ChatHeaders 调用）。
 //
-// 默认（ClientName 空）即对齐官方 WorkBuddy 桌面端指纹：X-Agent-Purpose="conversation"
-// + X-IDE-Name/Type/Product="WorkBuddy" + X-IDE-Version=client_version，上游用量归因
-// 不再出现 client/agentPurpose 为空的「网关特征」。显式 ClientName="SaaS" 还原旧行为
-// （仅 X-Product="SaaS"，不设 X-IDE-*）；配其他值则四头跟随该值。
+// X-Product **恒为 SaaS**（SKU 段），产品名只放在 X-IDE-*：真机两版实测如此。
+// 让 X-Product 也取客户端名是「同名不同值」，比多一个头更容易被规则命中。
+// 显式 ClientName="SaaS" 时只声明 SKU、不补 X-IDE-*（旧行为，保留兼容）。
 func (c *Client) injectAttribution(req *http.Request, a *auth.Auth) {
 	name := c.attributionClientName()
+	req.Header.Set("X-Product", "SaaS")
 	if name == "SaaS" {
-		req.Header.Set("X-Product", "SaaS")
 		return
 	}
 	req.Header.Set("X-Agent-Purpose", "conversation")
 	req.Header.Set("X-IDE-Name", name)
 	req.Header.Set("X-IDE-Type", name)
 	req.Header.Set("X-IDE-Version", c.clientVersionFor(a))
-	req.Header.Set("X-Product", name)
 }
 
 // injectClientIP 在 PassthroughIP 开启时把 clientIP 参数透传给上游（三等价头）。
@@ -569,17 +701,48 @@ func ExtractClientIP(r *http.Request) string {
 	return ""
 }
 
+// chatHost 当前 chat base 的裸主机名（X-Domain 用），空 base 回落 www.workbuddy.cn。
+// 客户端 X-Domain 恒为主机名，不带 scheme 与端口。
+func (c *Client) chatHost(a *auth.Auth) string {
+	return hostOf(c.chatBase(a), "www.workbuddy.cn")
+}
+
+// billingHost 当前 billing base 的裸主机名（X-Domain 兜底用）。
+func (c *Client) billingHost(a *auth.Auth) string {
+	return hostOf(c.billingBase(a), "www.workbuddy.cn")
+}
+
+// hostOf 从 base URL 剥出裸主机名（去 scheme、路径与端口）。空 base 回落 fallback。
+func hostOf(base, fallback string) string {
+	if i := strings.Index(base, "://"); i >= 0 {
+		base = base[i+3:]
+	}
+	if i := strings.IndexByte(base, '/'); i >= 0 {
+		base = base[:i]
+	}
+	if i := strings.IndexByte(base, ':'); i >= 0 {
+		base = base[:i]
+	}
+	if base == "" {
+		return fallback
+	}
+	return base
+}
+
 // BillingHeaders billing 接口请求头。
-// UA 语义：默认**不设置**（保持现状，Go 客户端自带默认 UA）；仅当显式配置
-// c.UserAgent 非空才覆盖——避免默认路径给 billing 引入新的 UA 指纹。
+//
+// 真机形态（billing / checkin / resource-summary 21/21 条）：UA 恒 axios、必带
+// X-Request-ID 与 X-Domain、**不带** X-CodeBuddy-Request / Accept-Language。
 func (c *Client) BillingHeaders(req *http.Request, a *auth.Auth) {
 	// AccessToken 加锁快照（同 ChatHeaders：keepalive 可在 a.mu 内改写）。
 	req.Header.Set("Authorization", "Bearer "+a.AccessTokenValue())
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
-	c.injectCodeBuddyRequest(req)
-	// Accept-Language 按 realm 切（D5，billing 域未走 CommonHeaders，单独注入）。
-	req.Header.Set("Accept-Language", acceptLanguageFor(a))
+	// 真机 billing 族 21/21 条都是四段声明（与 chat / report 同值）；显式声明关闭
+	// net/http 透明解压，响应由 doJSON 的 decodeResponseBody 解。
+	req.Header.Set("Accept-Encoding", "gzip, compress, deflate, br")
+	// X-Request-ID：真机 billing 族必带，值纯随机 32 hex。
+	req.Header.Set("X-Request-ID", session.NewMessageID())
 	if c != nil && c.UserAgent != "" {
 		req.Header.Set("User-Agent", c.UserAgent)
 	} else if ua := c.billingUA(a); ua != "" {
@@ -592,8 +755,11 @@ func (c *Client) BillingHeaders(req *http.Request, a *auth.Auth) {
 		req.Header.Set("X-Enterprise-Id", a.EnterpriseID)
 		req.Header.Set("X-Tenant-Id", a.EnterpriseID)
 	}
+	// X-Domain：真机恒发裸主机名；auth 未声明 domain 时按 billing base 主机回落。
 	if d := a.DomainValue(); d != "" {
 		req.Header.Set("X-Domain", d)
+	} else {
+		req.Header.Set("X-Domain", c.billingHost(a))
 	}
 	// 设备风控头：billing 域（report/travel/balance/checkin）同样注入。
 	c.injectDeviceToken(req, a)
@@ -602,6 +768,10 @@ func (c *Client) BillingHeaders(req *http.Request, a *auth.Auth) {
 }
 
 // RefreshHeaders refresh 端点专属头（X-Refresh-Token 只允许出现在这里）。
+//
+// 真机逐头：Accept 宽松值、X-Domain / X-Product、X-Refresh-Token 与
+// X-Auth-Refresh-Source: plugin、**旧 access token 与 refresh token 同时发**、
+// X-Request-ID / X-User-Id 齐全；不带 X-CodeBuddy-Request / Accept-Language。
 func (c *Client) RefreshHeaders(req *http.Request, a *auth.Auth) {
 	c.CommonHeaders(req, a)
 	req.Header.Set("X-Refresh-Token", a.RefreshToken)
@@ -610,4 +780,20 @@ func (c *Client) RefreshHeaders(req *http.Request, a *auth.Auth) {
 	}
 	// X-Auth-Refresh-Source 对齐官方客户端 refresh 渠道标识 "plugin"（D3）。
 	req.Header.Set("X-Auth-Refresh-Source", "plugin")
+	req.Header.Set("X-Product", "SaaS")
+	// Authorization：真机 refresh 同时带旧 access token（与 chat 相反，chat 绝不带 RT）。
+	if at := a.AccessTokenValue(); at != "" {
+		req.Header.Set("Authorization", "Bearer "+at)
+	} else {
+		req.Header.Set("X-No-Authorization", "true")
+	}
+	req.Header.Set("X-Request-ID", session.NewMessageID())
+	if a.UID != "" {
+		req.Header.Set("X-User-Id", a.UID)
+	}
+	if d := a.DomainValue(); d != "" {
+		req.Header.Set("X-Domain", d)
+	} else {
+		req.Header.Set("X-Domain", c.chatHost(a))
+	}
 }

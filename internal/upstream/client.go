@@ -1804,7 +1804,10 @@ func nonChatModel(id string, maxOutputTokens int64, tags []string) bool {
 	return false
 }
 
-// codeBuddyIDEUA /v3/config 要求能解析出 CodeBuddy 版本号的 UA。
+// codeBuddyIDEUA **已停用**（仅留作对照）：旧实现据此认为 /v3/config「必须带
+// CodeBuddy 版本号、且 IDE 串才是完整能力版」。2026-12-07 真实账号实测推翻：
+// 真机两段式 UA 返回 69 个模型、该串只返回 28 个（见 v3ProbeUA），且该串在
+// WorkBuddy 分发包里不存在，属自造指纹。不要再拿它当默认。
 // CLI 三段式 WorkBuddy UA 会拿到精简目录（flash 输出 128K、无 supportedEfforts）；
 // 官方 IDE 头 `CodeBuddyIDE/4.12.0 CodeBuddy/4.12.0` 才返回完整能力
 // （flash：393216 + low/high/max）。
@@ -1982,12 +1985,12 @@ func (c *Client) fetchEnterpriseModels(a *auth.Auth) ([]ModelInfo, error) {
 	return out, nil
 }
 
-// fetchV3Models 单路探测 /v3/config（IDE UA 完整能力版，见 codeBuddyIDEUA）。
+// fetchV3Models 单路探测 /v3/config（真机 UA 完整能力版，见 v3ProbeUA）。
 // v3 面取全量 models（不按 agents[cli] 过滤，与 global 探测口径一致），按同一
 // nonChatModel 规则剔除非对话条目（selected 会选模型报 code=11102）。
 // 失败返回错误（调用方降级为仅企业端点）。
 func (c *Client) fetchV3Models(a *auth.Auth) ([]ModelInfo, error) {
-	byID, err := c.fetchV3ConfigModelMap(a, codeBuddyIDEUA)
+	byID, err := c.fetchV3ConfigModelMap(a, c.v3ProbeUA(a))
 	if err != nil {
 		return nil, err
 	}
@@ -2254,15 +2257,14 @@ func v3ConfigDomain(a *auth.Auth, chatBase string) string {
 
 // fetchV3ConfigModelMap 拉官方 IDE 配置目录，按模型 id 建能力表。
 // 该端点对 UA 敏感：必须带 CodeBuddy/CodeBuddyIDE 版本，否则 400 code=12403。
-// ua 为该次请求的 User-Agent；空串等价 codeBuddyIDEUA。该端点对 UA 敏感且**不同 UA 下发
-// 不同模型集合**（见 codeBuddyCLIUA 注释），global 探测据此并发两路取并集。
+// ua 为该次请求的 User-Agent；空串等价 v3ProbeUA（真机形态）。该端点对 UA 敏感且
+// 不同 UA 下发不同模型集合（见 v3ProbeUA / codeBuddyCLIUA 注释），global 探测并发两路取并集。
 func (c *Client) fetchV3ConfigModelMap(a *auth.Auth, ua string) (map[string]ModelInfo, error) {
 	req, err := http.NewRequest(http.MethodGet, c.chatBase(a)+"/v3/config", nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json, text/plain, */*")
-	req.Header.Set("X-Requested-With", "XMLHttpRequest")
 	// AccessToken 加锁快照（同 fetchEnterpriseModels）。
 	req.Header.Set("Authorization", "Bearer "+a.AccessTokenValue())
 	if a != nil && a.UID != "" {
@@ -2271,13 +2273,13 @@ func (c *Client) fetchV3ConfigModelMap(a *auth.Auth, ua string) (map[string]Mode
 	req.Header.Set("X-Domain", v3ConfigDomain(a, c.chatBase(a)))
 	req.Header.Set("X-Product", "SaaS")
 	if ua == "" {
-		ua = codeBuddyIDEUA
+		ua = c.v3ProbeUA(a)
 	}
 	req.Header.Set("User-Agent", ua)
 	// X-Client-*：/v3/config 真机 3/3 条都带（含 CLI 两段式 UA 那条），说明注入挂在
 	// 客户端共享 HTTP 层而非某个 RPC 模块上（按 realm 隔离）。
 	c.injectClientIdentityHeaders(req, a)
-	c.injectCodeBuddyRequest(req)
+	// X-CodeBuddy-Request / X-Requested-With 都不发：真机 /v3/config 没有这两个头。
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, err

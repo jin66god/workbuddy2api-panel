@@ -17,7 +17,9 @@ func TestChatSentinelHeadersAreBooleanStrings(t *testing.T) {
 	req := httptest.NewRequest("POST", "https://example.com/v2/chat/completions", nil)
 	a := &auth.Auth{UID: ""}
 	c.ChatHeaders(req, a, "", ChatMeta{ConversationID: "c1", ConversationRequestID: "r1"})
-	for _, k := range []string{"X-No-Authorization", "X-No-User-Id", "X-No-Enterprise-Id"} {
+	// 真机个人号只发这两条哨兵；X-No-Enterprise-Id / X-No-Department-Info 是
+	// CodeBuddy CLI 的约定，WorkBuddy 桌面端从不发（见 headers.go）。
+	for _, k := range []string{"X-No-Authorization", "X-No-User-Id"} {
 		if got := req.Header.Get(k); got != "true" {
 			t.Errorf("%s=%q want \"true\"", k, got)
 		}
@@ -61,8 +63,13 @@ func TestCNClientVersionMatchesLatest(t *testing.T) {
 	if got := c.cliVersionFor(&auth.Auth{Domain: "www.workbuddy.ai"}); got != "2.176.0" {
 		t.Fatalf("global cliVersion=%q want 2.176.0", got)
 	}
+	// chat 链路 UA 首段恒驼峰，第二段才是品牌 slug；RPC 链路首段即 slug。
 	if ua := c.defaultWorkBuddyUAFor(&auth.Auth{Domain: "www.workbuddy.ai"}); ua !=
+		"WorkBuddy/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0" {
+		t.Fatalf("global chat UA=%q 与真机两族形态不符", ua)
+	}
+	if ua := c.rpcUAFor(&auth.Auth{Domain: "www.workbuddy.ai"}); ua !=
 		"workbuddy-ai/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0" {
-		t.Fatalf("global UA=%q 与分发包不符", ua)
+		t.Fatalf("global rpc UA=%q 与分发包不符", ua)
 	}
 }
