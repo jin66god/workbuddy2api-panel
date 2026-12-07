@@ -378,6 +378,11 @@ label.fld > .hint { display: block; font-size: 11.5px; color: var(--ink-3); marg
 /* 模型状态徽章：沿用 .tag 药丸体系（高度/字号/圆角与既有标签完全一致），
    只新增三种语义色；整组用 flex 换行，模型同时命中多个状态时不会挤模型名。 */
 .mbadges { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: 1px; }
+.ratecell { display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 6px; white-space: nowrap; }
+.ratecell .mbadges, .ratecell .tag { flex: none; }
+/* 积分倍率列承载「价格 + 状态徽章」，给一个下限宽度，避免徽章把价格挤换行；
+   不用 table-layout:fixed —— 固定布局会让「模型」这一列在窄屏下塌成 0 宽。 */
+.md th:nth-child(3), .md td:nth-child(3) { min-width: 216px; }
 .tag.free, .tag.night, .tag.pro { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); }
 .tag.free { color: var(--mb-free); background: var(--mb-free-soft); }
 .tag.night { color: var(--mb-night); background: var(--mb-night-soft); }

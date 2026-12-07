@@ -764,11 +764,15 @@ function outCell(m, pr) {
    悬停带时段说明；无 factor 只有标签（错峰类）：牌价 + 标签。 */
 function rateCell(m) {
   const tip = m.promo_note ? ' title="' + esc(m.promo_note) + '"' : '';
+  let price;
   if (m.promo_factor != null && m.promo_credits) {
     const base = m.credits ? ' <s style="color:var(--ink-3);font-size:11.5px">' + esc(m.credits) + '</s>' : '';
-    return '<span' + tip + ' style="cursor:help"><b>' + esc(m.promo_credits) + '</b>' + base + '</span>';
+    price = '<span' + tip + ' style="cursor:help"><b>' + esc(m.promo_credits) + '</b>' + base + '</span>';
+  } else {
+    price = m.credits ? esc(m.credits) : '—';
   }
-  return m.credits ? esc(m.credits) : '—';
+  // 状态徽章归在倍率列（价格 + 状态一起读），不占模型列；多徽章由 .mbadges 换行。
+  return '<span class="ratecell">' + price + modelBadges(m) + '</span>';
 }
 
 /* 模型状态徽章：按客户端模型选择器的口径——徽章跟在模型名后面，
@@ -783,16 +787,28 @@ function modelBadgeKind(label) {
   return 'mute';
 }
 
+/* 徽章文案统一中文：上游国际版发的是英文（Free Now / Night Discount / Pro Only），
+   面板是中文界面，不能一半中文一半英文。原文留在 title 里备查。 */
+function modelBadgeText(label) {
+  const s = String(label || '').toLowerCase();
+  if (!s) return '';
+  if (s.indexOf('night') >= 0) return '夜间折扣';
+  if (s.indexOf('discount') >= 0) return '限时折扣';
+  if (s.indexOf('free') >= 0) return '限时免费';
+  if (s.indexOf('pro') >= 0) return '订阅优先';
+  return String(label);
+}
+
 function modelBadges(m) {
   const out = [];
-  if (m.promo_label) {
-    out.push('<span class="tag ' + modelBadgeKind(m.promo_label) + '"' +
-      (m.promo_note ? ' title="' + esc(m.promo_note) + '"' : '') + '>' + esc(m.promo_label) + '</span>');
-  }
-  if (m.tier_label) {
-    out.push('<span class="tag ' + modelBadgeKind(m.tier_label) + '"' +
-      (m.tier_hint ? ' title="' + esc(m.tier_hint) + '"' : '') + '>' + esc(m.tier_label) + '</span>');
-  }
+  const push = (label, kind, note) => {
+    const text = modelBadgeText(label);
+    if (!text) return;
+    const tip = [note, label && label !== text ? '原文：' + label : ''].filter(Boolean).join(' · ');
+    out.push('<span class="tag ' + kind + '"' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + esc(text) + '</span>');
+  };
+  if (m.promo_label) push(m.promo_label, modelBadgeKind(m.promo_label), m.promo_note);
+  if (m.tier_label) push(m.tier_label, modelBadgeKind(m.tier_label), m.tier_hint);
   return out.length ? '<span class="mbadges">' + out.join('') + '</span>' : '';
 }
 
@@ -964,7 +980,7 @@ function mdRowHtml(m, pr) {
   if (m.supports_reasoning && !m.can_disable_thinking) caps.push('<span class="tag warn">思考常开</span>');
   const capHtml = caps.length ? '<span class="mbadges">' + caps.join('') + '</span>' : '';
   const tip = m.description ? ' title="' + esc(m.description) + '"' : '';
-  return '<tr><td class="mark" aria-hidden="true"><i></i></td><td class="who"' + tip + '><div class="nm"><span class="mid">' + esc(m.id) + '</span>' + modelBadges(m) + mdAvailabilityTag(m) + '</div><div class="id">' + esc(m.name || '') + capHtml + '</div></td>' +
+  return '<tr><td class="mark" aria-hidden="true"><i></i></td><td class="who"' + tip + '><div class="nm"><span class="mid">' + esc(m.id) + '</span>' + mdAvailabilityTag(m) + '</div><div class="id">' + esc(m.name || '') + capHtml + '</div></td>' +
     '<td class="num">' + rateCell(m) + '</td>' +
     '<td>' + (m.default_effort ? '<span class="tag ok">' + esc(m.default_effort) + '</span>' : '<span style="color:var(--ink-3)">—</span>') + '</td>' +
     '<td class="efs" style="white-space:normal">' + effs + '</td>' +
