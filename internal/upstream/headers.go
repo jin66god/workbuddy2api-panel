@@ -755,12 +755,10 @@ func (c *Client) BillingHeaders(req *http.Request, a *auth.Auth) {
 		req.Header.Set("X-Enterprise-Id", a.EnterpriseID)
 		req.Header.Set("X-Tenant-Id", a.EnterpriseID)
 	}
-	// X-Domain：真机恒发裸主机名；auth 未声明 domain 时按 billing base 主机回落。
-	if d := a.DomainValue(); d != "" {
-		req.Header.Set("X-Domain", d)
-	} else {
-		req.Header.Set("X-Domain", c.billingHost(a))
-	}
+	// X-Domain：真机恒发裸主机名，且**与请求实际落点同域**（CN 实测：billing 请求打
+	// www.workbuddy.cn，该头也是 www.workbuddy.cn）。不能回落到 auth 里的签发域——
+	// 老账号文件常写着 www.codebuddy.cn，与落点不一致，属「头与请求打架」的形态。
+	req.Header.Set("X-Domain", c.billingHost(a))
 	// 设备风控头：billing 域（report/travel/balance/checkin）同样注入。
 	c.injectDeviceToken(req, a)
 	// X-Client-* 身份头：billing 域真机同样带，与 RPC 层同口径按 realm 隔离。

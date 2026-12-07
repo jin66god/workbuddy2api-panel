@@ -97,8 +97,10 @@ func (c *Client) growthJSONMP(a *auth.Auth, method, path string, body any) (json
 		return nil, err
 	}
 	c.BillingHeaders(req, a)
-	// 小程序口径：撤掉 BillingHeaders 按桌面端注入的 X-Client-* 三头，只留平台段。
+	// 小程序口径：撤掉 BillingHeaders 按桌面端注入的 X-Client-* 三头，只留平台段；
+	// X-Request-ID 是桌面端 billing 族的头，小程序真机无样本，一并撤掉。
 	c.dropClientIdentityHeaders(req)
+	req.Header.Del("X-Request-ID")
 	req.Header.Set("X-Client-Platform", mpPlatform)
 	return c.doJSON(req)
 }
@@ -120,8 +122,9 @@ func (c *Client) ClaimRewardMP(a *auth.Auth, taskCode string) (credit, energy in
 		return 0, 0, err
 	}
 	c.BillingHeaders(req, a)
-	// 同 growthJSONMP：小程序口径不带桌面端的 X-Client-* 三头。
+	// 同 growthJSONMP：小程序口径不带桌面端的 X-Client-* 三头与 X-Request-ID。
 	c.dropClientIdentityHeaders(req)
+	req.Header.Del("X-Request-ID")
 	req.Header.Set("X-Client-Platform", mpPlatform)
 	data, err := c.doJSON(req)
 	if err != nil {
