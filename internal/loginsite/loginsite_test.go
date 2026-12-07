@@ -171,7 +171,7 @@ func TestDecorateAuthURL(t *testing.T) {
 		t.Errorf("原有参数被破坏: %q", got)
 	}
 
-	// 国际版：version 跟 5.11.7，且不追加 loginSessionId。
+	// 国际版：version 跟 5.12.3，且不追加 loginSessionId。
 	gl := For(SiteIntl)
 	got = DecorateAuthURL("https://www.workbuddy.ai/login?platform=workbuddy-ai&state=abc", gl, "", "sess-1")
 	if !strings.Contains(got, "version="+ClientVersionWorkBuddyGL) {

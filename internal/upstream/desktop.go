@@ -1,4 +1,4 @@
-// desktop.go 桌面客户端（WorkBuddy Desktop，CN 5.12.3 / global 5.11.7）行为指纹上报。
+// desktop.go 桌面客户端（WorkBuddy Desktop，CN/global 5.12.3）行为指纹上报。
 //
 // 来源：2026-09-12 Sunny 抓包实测（data/desktop-task-protocol.md），版本三元组与
 // UA 段随后续分发包更新（见本文件顶部常量）。桌面端点亮
@@ -45,7 +45,7 @@ const (
 	// commit 与 releaseDate 是打包期常量、无法从版本号推导，必须按分发包逐字取：
 	//
 	//	CN 5.12.3    commit ecf7b820… releaseDate 1796233767233（cli/product.json，date 2026-12-02T17:49:27.233Z）
-	//	global 5.11.7 commit 525fde10… releaseDate 1795618165629（2026-12-02 真机 /v2/report）
+	//	global 5.12.3 commit 0c00400a… releaseDate 1796361597057（cli/product.json，date 2026-12-04T05:19:57.057Z）
 	//
 	// 恒用单一三元组会给另一域的账号盖上不属于其分发包的包指纹（版本号与安装清单
 	// 自相矛盾），是最容易被设备侧写识破的一处。
@@ -56,13 +56,12 @@ const (
 	desktopVersionCN     = "5.12.3"
 	desktopCommitCN      = "ecf7b820832c1ea9d8139651012fe64f67514636"
 	desktopReleaseDateCN = int64(1796233767233)
-	// global 三元组 2026-12-02 按国际版 5.11.7 真机 /v2/report body 实采（每条事件恒带
-	// 同一组值）：ideVersion = 5.11.7、commit = 525fde10…、releaseDate = 1795618165629，
-	// extName/extVersion = workbuddy-desktop / 5.11.7。旧值 5.9.4（fa0a0901… /
-	// 1793288804029）来自 2026-10-30 拆包，已过期。
-	desktopVersionGlobal     = "5.11.7"
-	desktopCommitGlobal      = "525fde106956c7265f8b4d8d93aadd139915588b"
-	desktopReleaseDateGlobal = int64(1795618165629)
+	// global 三元组 2026-12-07 取自国际版 5.12.3 安装包 cli/product.json（genieVersion
+	// 5.12.3、commit 0c00400a…、date 2026-12-04T05:19:57.057Z）。旧值 5.11.7（525fde10… /
+	// 1795618165629）来自 2026-12-02 真机抓包，已过期。
+	desktopVersionGlobal     = "5.12.3"
+	desktopCommitGlobal      = "0c00400aa0ad242b3dee2db21d6260361b230804"
+	desktopReleaseDateGlobal = int64(1796361597057)
 )
 
 // desktopTriple 按 realm 返回桌面端上报版本三元组（CN 默认，nil 账号按 CN）。
@@ -76,7 +75,7 @@ func desktopTriple(a *auth.Auth) (ver, commit string, releaseDate int64) {
 // desktopUAFor 桌面端出站 UA：两段品牌一致，版本段与 CLI 段都随分发包走。
 //
 //	CN 5.12.3    → `WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0`
-//	global 5.11.7 → `workbuddy-ai/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0`
+//	global 5.12.3 → `workbuddy-ai/5.12.3 workbuddy-ai/5.12.3 CLI/2.181.0`
 func (c *Client) desktopUAFor(a *auth.Auth) string {
 	ver, _, _ := desktopTriple(a)
 	brand := "WorkBuddy"

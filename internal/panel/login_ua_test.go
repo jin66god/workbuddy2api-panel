@@ -31,10 +31,10 @@ func TestDecorateAuthURL(t *testing.T) {
 
 // TestLoginClientUA CLI 兜底 UA 与 ClientVersion 同源（站点 UA 另由 loginsite 提供）。
 func TestLoginClientUA(t *testing.T) {
-	if clientVersion != "2.176.0" {
-		t.Fatalf("clientVersion=%s want 2.176.0", clientVersion)
+	if clientVersion != "2.181.0" {
+		t.Fatalf("clientVersion=%s want 2.181.0", clientVersion)
 	}
-	want := "CLI/2.176.0 CodeBuddy/2.176.0"
+	want := "CLI/2.181.0 CodeBuddy/2.181.0"
 	if clientUA != want {
 		t.Errorf("clientUA=%q want %q", clientUA, want)
 	}

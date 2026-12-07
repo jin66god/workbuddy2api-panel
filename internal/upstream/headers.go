@@ -29,22 +29,21 @@ const (
 	defaultClientVersionCN = "5.12.3"
 	// defaultGlobalClientVersion 国际版官方客户端版本。两版发版节奏不同，共用一个值
 	// 会让国际版号的 UA 对不上当前分发包。
-	// 5.11.7 取值证据（2026-12-02 国际版真机抓包，339 条首方 flow 逐头比对）：
-	// 真机 UA `WorkBuddy/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0`、X-IDE-Version 5.11.7；
-	// 分发包 install-manifest.json 的 appVersion 与 cli/product.json 的 genieVersion
-	// 同为 5.11.7。旧值 5.9.4 来自 2026-10-30 的旧包，已过期。
-	defaultGlobalClientVersion = "5.11.7"
+	// 5.12.3 取值证据（2026-12-07 国际版安装包 cli/product.json：genieVersion 5.12.3、
+	// productName `WorkBuddy AI`；内置 CLI 见 cli/package.json 2.181.0）。旧值 5.11.7
+	// 来自 2026-12-02 抓包，已过期。
+	defaultGlobalClientVersion = "5.12.3"
 	// defaultClientVersion CN 口径别名：无账号上下文的调用与既有测试按 CN 取值，
 	// 避免为了一个 realm 维度改动二十多处调用点。
 	defaultClientVersion = defaultClientVersionCN
 
 	// defaultCliVersionCN / defaultCliVersionGlobal 出站 UA 中 `CLI/<ver>` 段版本 =
-	// 各分发包内置的 @genie/agent-cli，**随包走、不是一个全局值**。国内 5.12.3 分发包
-	// 内置 2.181.0（2026-12-07 读客户端 cli/package.json：name=@genie/agent-cli、
-	// version=2.181.0）；国际 5.11.7 分发包实测为 2.176.0（真机 refresh RPC UA）。
+	// 各分发包内置的 @genie/agent-cli，**随包走、不是一个全局值**。国内与国际 5.12.3
+	// 分发包都内置 2.181.0（2026-12-07 读两个客户端 cli/package.json：name=@genie/agent-cli、
+	// version=2.181.0）。
 	// config upstream.cli_version 可覆盖（空 = 按 realm 取内置默认）。
 	defaultCliVersionCN     = "2.181.0"
-	defaultCliVersionGlobal = "2.176.0"
+	defaultCliVersionGlobal = "2.181.0"
 	// defaultCliVersion CN 口径别名（兼容既有调用与测试）。
 	defaultCliVersion = defaultCliVersionCN
 
@@ -115,7 +114,7 @@ func (c *Client) clientVersion() string {
 }
 
 // clientVersionFor 按账号 realm 返回生效的客户端版本：显式配置优先，否则
-// global 用 5.11.7、CN 用 5.12.3（两版发版节奏不同）。
+// global 与 CN 都按 5.12.3（两版这次同步发版，仍按 realm 各取各的常量）。
 func (c *Client) clientVersionFor(a *auth.Auth) string {
 	if c != nil && c.ClientVersion != "" {
 		return c.ClientVersion
@@ -136,7 +135,7 @@ func (c *Client) cliVersion() string {
 }
 
 // cliVersionFor 按账号 realm 返回生效的 CLI 版本：显式配置优先，否则 global 用
-// 2.176.0、CN 用 2.181.0（CLI 版本随分发包走；两个分发包内置不同版）。
+// 2.181.0、CN 用 2.181.0（CLI 版本随分发包走；两个分发包当前内置同版）。
 func (c *Client) cliVersionFor(a *auth.Auth) string {
 	if c != nil && c.CliVersion != "" {
 		return c.CliVersion

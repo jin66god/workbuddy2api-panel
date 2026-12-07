@@ -31,7 +31,7 @@ func captureClient(got *http.Header) *Client {
 //
 // 旧口径是「国际号一个都不发」，理由建立在版本上（当时国际版停在 5.9.4、包内没有
 // proxy-env2 的出站头注入）。国际版升到 5.11.7 后前提消失：真机 339 条首方 flow
-// 里 280 条带三头、取值恒为 `5.11.7 / windows / workbuddy-ai`。
+// 里 280 条带三头、取值恒为 `5.11.7 / windows / workbuddy-ai`；5.12.3 分发包沿用该形态。
 func TestClientIdentityRealmIsolation(t *testing.T) {
 	paths := map[string]func(c *Client, a *auth.Auth) error{
 		"common": func(c *Client, a *auth.Auth) error {

@@ -168,10 +168,10 @@ func TestDesktopTripleByRealm(t *testing.T) {
 	}
 
 	gver, gcommit, grelease := desktopTriple(global)
-	if gver != "5.11.7" || gcommit != "525fde106956c7265f8b4d8d93aadd139915588b" || grelease != int64(1795618165629) {
-		t.Fatalf("global triple = %s/%s/%d，与 5.11.7 分发包不符", gver, gcommit, grelease)
+	if gver != "5.12.3" || gcommit != "0c00400aa0ad242b3dee2db21d6260361b230804" || grelease != int64(1796361597057) {
+		t.Fatalf("global triple = %s/%s/%d，与 5.12.3 分发包不符", gver, gcommit, grelease)
 	}
-	if ua := c.desktopUAFor(global); ua != "workbuddy-ai/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0" {
+	if ua := c.desktopUAFor(global); ua != "workbuddy-ai/5.12.3 workbuddy-ai/5.12.3 CLI/2.181.0" {
 		t.Fatalf("global desktop UA=%q", ua)
 	}
 }

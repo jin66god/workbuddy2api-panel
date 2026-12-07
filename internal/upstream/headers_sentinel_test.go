@@ -27,15 +27,14 @@ func TestChatSentinelHeadersAreBooleanStrings(t *testing.T) {
 }
 
 // TestGlobalClientVersionMatchesPackage 断言国际版默认客户端版本与国际分发包一致
-// （2026-12-02 国际版 5.11.7 真机抓包 + install-manifest appVersion / product.json
-// genieVersion 三处一致）。
+// （2026-12-07 国际版安装包 cli/product.json 的 genieVersion）。
 func TestGlobalClientVersionMatchesPackage(t *testing.T) {
-	if defaultGlobalClientVersion != "5.11.7" {
-		t.Fatalf("defaultGlobalClientVersion=%q want 5.11.7", defaultGlobalClientVersion)
+	if defaultGlobalClientVersion != "5.12.3" {
+		t.Fatalf("defaultGlobalClientVersion=%q want 5.12.3", defaultGlobalClientVersion)
 	}
 	c := &Client{}
-	if got := c.clientVersionFor(&auth.Auth{Domain: "www.workbuddy.ai"}); got != "5.11.7" {
-		t.Fatalf("global clientVersion=%q want 5.11.7", got)
+	if got := c.clientVersionFor(&auth.Auth{Domain: "www.workbuddy.ai"}); got != "5.12.3" {
+		t.Fatalf("global clientVersion=%q want 5.12.3", got)
 	}
 }
 
@@ -59,17 +58,17 @@ func TestCNClientVersionMatchesLatest(t *testing.T) {
 			t.Fatalf("cn cliVersion=%q want 2.181.0 (domain=%v)", got, a)
 		}
 	}
-	// CLI 段随分发包走：国际版 5.11.7 分发包内置仍为 2.176.0（真机 refresh RPC UA 实测）。
-	if got := c.cliVersionFor(&auth.Auth{Domain: "www.workbuddy.ai"}); got != "2.176.0" {
-		t.Fatalf("global cliVersion=%q want 2.176.0", got)
+	// CLI 段随分发包走：国际版 5.12.3 分发包内置同为 2.181.0。
+	if got := c.cliVersionFor(&auth.Auth{Domain: "www.workbuddy.ai"}); got != "2.181.0" {
+		t.Fatalf("global cliVersion=%q want 2.181.0", got)
 	}
 	// chat 链路 UA 首段恒驼峰，第二段才是品牌 slug；RPC 链路首段即 slug。
 	if ua := c.defaultWorkBuddyUAFor(&auth.Auth{Domain: "www.workbuddy.ai"}); ua !=
-		"WorkBuddy/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0" {
+		"WorkBuddy/5.12.3 workbuddy-ai/5.12.3 CLI/2.181.0" {
 		t.Fatalf("global chat UA=%q 与真机两族形态不符", ua)
 	}
 	if ua := c.rpcUAFor(&auth.Auth{Domain: "www.workbuddy.ai"}); ua !=
-		"workbuddy-ai/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0" {
+		"workbuddy-ai/5.12.3 workbuddy-ai/5.12.3 CLI/2.181.0" {
 		t.Fatalf("global rpc UA=%q 与分发包不符", ua)
 	}
 }

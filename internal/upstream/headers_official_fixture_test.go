@@ -127,7 +127,7 @@ func TestChatHeadersMatchOfficialFixture(t *testing.T) {
 }
 
 // TestRefreshHeadersMatchOfficialFixture refresh 链路逐名对齐国际版真机样本。
-// 国际版样本取自 5.9.4（当时还没有 X-Client-* 三头），本库按 5.11.7 对齐，
+// 国际版样本取自 5.9.4（当时还没有 X-Client-* 三头），本库按 5.12.3 对齐，
 // 故三头在这一条用例里豁免。
 func TestRefreshHeadersMatchOfficialFixture(t *testing.T) {
 	want := loadFixtureHead(t, "official_gl_refresh_head.txt")
@@ -153,7 +153,7 @@ func TestRefreshHeadersMatchOfficialFixture(t *testing.T) {
 	if len(missing) > 0 {
 		t.Errorf("缺少真机必带的头：%v", missing)
 	}
-	if v := req.Header.Get("User-Agent"); v != "workbuddy-ai/5.11.7 workbuddy-ai/5.11.7 CLI/2.176.0" {
+	if v := req.Header.Get("User-Agent"); v != "workbuddy-ai/5.12.3 workbuddy-ai/5.12.3 CLI/2.181.0" {
 		t.Errorf("refresh UA=%q want RPC 形态（首段即 slug）", v)
 	}
 	if v := req.Header.Get("X-Product"); v != "SaaS" {

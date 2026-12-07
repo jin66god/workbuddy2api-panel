@@ -1015,10 +1015,10 @@ type Client struct {
 	UserAgent string
 
 	// ClientVersion WorkBuddy 客户端版本段（出站 UA 的 `WorkBuddy/<ver>` + X-IDE-Version）。
-	// 空 = 内置默认（CN 5.11.3 / global 5.9.4）。
+	// 空 = 内置默认（CN / global 均 5.12.3）。
 	ClientVersion string
 
-	// CliVersion 出站 UA 中 `CLI/<ver>` 段版本。空 = 按域取内置默认（CN 2.181.0 / global 2.176.0）。
+	// CliVersion 出站 UA 中 `CLI/<ver>` 段版本。空 = 按域取内置默认（CN / global 均 2.181.0）。
 	CliVersion string
 
 	// ClientName 用量归属头取值（X-Product / X-IDE-Name / X-IDE-Type / X-IDE-Version）。
