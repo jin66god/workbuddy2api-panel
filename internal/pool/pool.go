@@ -416,7 +416,24 @@ func (p *Pool) Remove(uid string) *auth.Auth {
 // 调用方必须已持有 p.mu；Add 与 SyncToDir 共用此 upsert 逻辑。
 func (p *Pool) upsertLocked(a *auth.Auth) {
 	if e, ok := p.byUID[a.UID]; ok {
+		old := e.a
+		// 只有「凭证确实换了」才算重新授权：定时 SyncToDir 会反复 upsert 同一份凭证，
+		// 无条件清标记会让「已失效」状态在下一轮扫描时被抹掉。
+		replaced := old == nil ||
+			old.RefreshTokenValue() != a.RefreshTokenValue() ||
+			old.AccessTokenValue() != a.AccessTokenValue()
 		e.a = a // 保留 credits/cooling 状态
+		if replaced {
+			// 换上新凭证 = 凭证链路重新成立：清掉「已失效 / 不可续期 / 连续失效计数」。
+			// 这是重登（OAuth 热加载）与导入的唯一入口——漏了它，面板会一直挂着
+			// 「已失效·需重登」，看起来像「重登也没用」。
+			if !e.authRejectedAt.IsZero() || !e.renewDeadAt.IsZero() || e.sessionDeadFails != 0 {
+				e.authRejectedAt = time.Time{}
+				e.renewDeadAt = time.Time{}
+				e.sessionDeadFails = 0
+				p.dirty.Store(true)
+			}
+		}
 		return
 	}
 	p.byUID[a.UID] = &entry{a: a}

@@ -1,3 +1,15 @@
+## v1.28.18（2026-12-10）
+
+### 修复
+
+- **重登后仍显示「已失效·需重登」**：热加载/导入换上新凭证走的是 `upsertLocked`，此前只替换
+  credential、不清状态标记，于是重登成功了面板还挂着失效标签（看起来像「重登没用」）。
+  现在按「凭证明细确实变化」判定重新授权，清掉 `auth_rejected` / `renew_dead` /
+  连续失效计数；定时 `SyncToDir` 换的是同一份凭证，不会误清。
+- **人工复活/解冻不会留下失效标记**：`ReviveDisabled` 与 `Revive` 一并清 `auth_rejected` /
+  `renew_dead`，否则解冻后仍被 `unusable()` 拦住、候选里永远选不到。
+- 新增 `TestReauthClearsRejected`：同一凭证 upsert 不清标记、新凭证 upsert 清标记并恢复可选。
+
 ## v1.28.17（2026-12-10）
 
 ### 修复

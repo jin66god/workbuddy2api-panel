@@ -174,6 +174,9 @@ func (p *Pool) ReviveDisabled(uid string) {
 		e.reason = ""
 		e.sessionDeadFails = 0
 		e.accountRestrictedFails = 0
+		// 人工判定该号可用：连「已失效 / 不可续期」一并清，否则解冻后仍被 unusable 拦住。
+		e.authRejectedAt = time.Time{}
+		e.renewDeadAt = time.Time{}
 		p.dirty.Store(true)
 	}
 }
@@ -198,6 +201,8 @@ func (p *Pool) Revive(uid string) bool {
 	e.modelCooldowns = nil // 模型级限流豁免随冷却一并清（防泄漏到后续账号级限流）
 	e.sessionDeadFails = 0
 	e.accountRestrictedFails = 0
+	e.authRejectedAt = time.Time{} // 解冻 = 人工判定可用，连凭证失效标记一并清
+	e.renewDeadAt = time.Time{}
 	e.fails = 0
 	e.retryCount = 0
 	e.breakerUntil = time.Time{}
