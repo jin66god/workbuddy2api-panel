@@ -838,6 +838,12 @@ func (p *Panel) accountBalance(w http.ResponseWriter, r *http.Request) {
 	}
 	remain, total, expiring, earliestAt, earliestRemaining, buckets, err := p.cfg.Upstream.UserResourceSnapshot(a, p.expiringSoonWindow())
 	if err != nil {
+		// 手动单号查询拿到鉴权类 401 时同样标「不可续期」：面板上点一下就报 401 的号，
+		// 以前只能等定时 balance 轮次才可能被发现。
+		var ue *upstream.Error
+		if errors.As(err, &ue) && (ue.Kind == upstream.ErrTokenRejected || ue.Kind == upstream.ErrSessionDead) {
+			p.cfg.Pool.MarkRenewDead(uid)
+		}
 		writeErr(w, http.StatusBadGateway, "user resource: "+err.Error())
 		return
 	}

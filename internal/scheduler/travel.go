@@ -3,6 +3,7 @@
 package scheduler
 
 import (
+	"errors"
 	"log"
 	"time"
 
@@ -82,11 +83,22 @@ func (s *Scheduler) runTravel(spread bool) {
 	}
 }
 
+// noteAuthErr 任务链拿到鉴权类 401（token_rejected / session dead）时把账号标成
+// 「不可续期」：任务链不像 balance 那样每 5 分钟轮询，不标的话这种号在面板上会一直
+// 显示健康，直到 access token 过期才发现救不回来。
+func (s *Scheduler) noteAuthErr(uid string, err error) {
+	var ue *upstream.Error
+	if errors.As(err, &ue) && (ue.Kind == upstream.ErrTokenRejected || ue.Kind == upstream.ErrSessionDead) {
+		s.cfg.Pool.MarkRenewDead(uid)
+	}
+}
+
 // travelOne 单账号单趟状态机：查有无猫 + 查状态 + 最多一个动作，不轮询不等待。
 func (s *Scheduler) travelOne(a *auth.Auth) {
 	buddy, err := s.cfg.Upstream.BuddyInfo(a)
 	if err != nil {
 		log.Printf("travel %s: buddy-info: %v", logfmt.Label(a.UID, a.Nickname), err)
+		s.noteAuthErr(a.UID, err)
 		return
 	}
 	if buddy == nil {
@@ -96,6 +108,7 @@ func (s *Scheduler) travelOne(a *auth.Auth) {
 	ts, err := s.cfg.Upstream.TravelStatus(a)
 	if err != nil {
 		log.Printf("travel %s: status: %v", logfmt.Label(a.UID, a.Nickname), err)
+		s.noteAuthErr(a.UID, err)
 		return
 	}
 	switch ts.State {
