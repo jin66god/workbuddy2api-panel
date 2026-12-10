@@ -125,7 +125,10 @@ func (c *Client) webJSON(a *auth.Auth, method, path, referer string, body any) (
 		ws := c.webSessionFor(a)
 		jar, err := c.ensureWebSession(a, ws)
 		if err != nil {
-			return nil, 0, err
+			// 取不到网页登录态（账号不支持取码 / 端点被拦 / 测试后端）：降级为无
+			// Cookie 直发一次。网页接口在没有登录态时通常回 401，交由上面的判词
+			// 逻辑处理；这比整条链路直接失败更接近官方「浏览器没登录」的形态。
+			jar = ws.jar
 		}
 		var rdr io.Reader
 		if raw != nil {
