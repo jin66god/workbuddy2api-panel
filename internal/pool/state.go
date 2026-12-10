@@ -52,10 +52,47 @@ func (p *Pool) NoteSessionDead(uid string) bool {
 func (p *Pool) ClearSessionDead(uid string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if e, ok := p.byUID[uid]; ok && e.sessionDeadFails != 0 {
+	e, ok := p.byUID[uid]
+	if !ok {
+		return
+	}
+	if e.sessionDeadFails != 0 {
 		e.sessionDeadFails = 0
 		p.dirty.Store(true) // 清零同样要落盘，否则重启后旧计数复活
 	}
+	// 同一次「被证明未死」也要清掉不可续期标记：refresh 成功即说明 RT 链路重新成立，
+	// 否则面板会一直挂着旧的 renew_dead（重登后像是「重登也没用」）。
+	if !e.renewDeadAt.IsZero() {
+		e.renewDeadAt = time.Time{}
+		p.dirty.Store(true)
+	}
+}
+
+// MarkRenewDead 标记「refresh token 已被上游作废（12153）、access token 尚未被
+// 上游验证」。这类号还能靠无状态验签接请求，但已经不可续期，AT 到期即死。
+// 幂等：只记录第一次进入该状态的时刻，重复调用不刷新（否则面板上的「已持续多久」
+// 会被自己的轮询重置）。
+func (p *Pool) MarkRenewDead(uid string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e, ok := p.byUID[uid]
+	if !ok || !e.renewDeadAt.IsZero() {
+		return
+	}
+	e.renewDeadAt = time.Now()
+	p.dirty.Store(true)
+}
+
+// ClearRenewDead 清不可续期标记：换上新凭证（Reconcile/AdoptNewer）、手工复活时调用。
+func (p *Pool) ClearRenewDead(uid string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e, ok := p.byUID[uid]
+	if !ok || e.renewDeadAt.IsZero() {
+		return
+	}
+	e.renewDeadAt = time.Time{}
+	p.dirty.Store(true)
 }
 
 // NoteAccountRestricted 记录一次 11140「request illegal」账号限制——不立即禁用。
@@ -691,6 +728,19 @@ func activeCredits(v int64, disabled bool) int64 {
 
 func (p *Pool) statusOf(uid string, e *entry) Status {
 	now := time.Now()
+	// AT 到期时刻派生值：renew_dead 时它是硬截止（AT 一过期账号必死），面板按它
+	// 排序/告警，不必自己再解析凭证文件。ExpiresAt 是 Unix 秒；≤0 视为未知。
+	var atExpires time.Time
+	atDays := 0
+	if e.a != nil && e.a.ExpiresAt > 0 {
+		atExpires = time.Unix(e.a.ExpiresAt, 0)
+		if rem := atExpires.Sub(now); rem > 0 {
+			atDays = int(rem / (24 * time.Hour))
+			if rem%(24*time.Hour) != 0 {
+				atDays++
+			}
+		}
+	}
 	st := Status{
 		UID: uid,
 		// 限额台账（issue #36）：仅「带解析时间 6004 的模型级软冷却」仍在生效时非空，
@@ -725,6 +775,10 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 		ModelCosts:           p.modelCostsStatusLocked(e, now),
 		ConsecutiveFails:     e.consecutiveFails,
 		DegradeUntil:         e.degradeUntil,
+		RenewDead:            !e.renewDeadAt.IsZero(),
+		RenewDeadAt:          e.renewDeadAt,
+		ATExpiresAt:          atExpires,
+		ATRemainingDays:      atDays,
 		InFlight:             int(e.inFlight.Load()),
 		BreakerFails:         e.fails,
 		BreakerUntil:         e.breakerUntil,

@@ -809,6 +809,9 @@ func (s *Scheduler) runKeepalive(spread, selective bool) {
 			if errors.As(err, &ue) && ue.Kind == upstream.ErrSessionDead && a.AccessTokenUsable() {
 				log.Printf("INFO: keepalive %s: refresh token 已失效但 access token 仍有效，本轮跳过（对话仍可用）",
 					logfmt.Label(st.UID, st.Nickname))
+				// 标出「不可续期」：保活这条路已经断了，AT 用完后无法续期。
+				// 与 session dead 分开记，面板才能按 AT 剩余天数提前安排重登。
+				s.cfg.Pool.MarkRenewDead(st.UID)
 				continue
 			}
 			log.Printf("keepalive %s: %v", logfmt.Label(st.UID, st.Nickname), err)
@@ -885,8 +888,15 @@ func (s *Scheduler) runBalanceRefresh(staggered bool) {
 				// 401 网关层 token 失效：本地 expiresAt 未到时上游也可能提前吊销，
 				// 与 12153 不同，refresh 有机会自愈。强制刷新一次并重试本号；
 				// 仍失败才计入连续失效（达阈禁用），避免每 5 分钟无限空刷 401。
+				//
+				// atRejected 记录「本次已经拿 access token 实打过上游、并被 401 拒绝」
+				// 这一硬事实：这种号 AT 已经死了，不能再按本地 expiresAt 认为「仍有效」。
+				// 否则 refresh 失败后会被下面的跳过分支永久豁免，死号留在池里每 5 分钟
+				// 空刷一次 401（issue #14 的 7 天日志里三个号刷了约 1700 次）。
+				atRejected := false
 				var ue *upstream.Error
 				if errors.As(err, &ue) && ue.Kind == upstream.ErrTokenRejected {
+					atRejected = true
 					if rerr := s.cfg.Upstream.RefreshToken(a); rerr == nil {
 						if serr := a.SaveAtomicRetry(); serr != nil {
 							log.Printf("ERR: [scheduler] balance refresh acct=%s: save auth failed: %v",
@@ -908,9 +918,16 @@ func (s *Scheduler) runBalanceRefresh(staggered bool) {
 						// refresh token 失效 ≠ 账号不可用：AT 未过期时不必计死
 						// （与 keepalive 同一判据，issue #83）。计死会在连续几轮
 						// 余额刷新（每 5 分钟一轮）后禁用掉一个健康的号。
-						if fe.Kind == upstream.ErrSessionDead && a.AccessTokenUsable() {
+						//
+						// 但「本次已经拿 AT 打过上游并被 401」是另一回事：那种情况下
+						// AT 已被上游明确拒绝，本地 expiresAt 只是过期的记账，不能
+						// 拿它当「仍有效」的证据。atRejected 时直接计死。
+						if !atRejected && fe.Kind == upstream.ErrSessionDead && a.AccessTokenUsable() {
 							log.Printf("INFO: [scheduler] balance %s: refresh token 已失效但 access token 仍有效，不计 session dead",
 								logfmt.Label(uid, a.Nickname))
+							// 顺手标出「不可续期」：这类号还能接请求但已无法续期，
+							// 面板要单独展示，运维才知道何时必须重登。
+							s.cfg.Pool.MarkRenewDead(uid)
 							return
 						}
 						if s.cfg.Pool.NoteSessionDead(uid) {

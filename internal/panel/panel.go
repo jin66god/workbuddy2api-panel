@@ -206,6 +206,7 @@ func (p *Panel) routes() {
 	p.mux.HandleFunc("GET /panel/mobile.css", p.mobileStyle)
 	p.mux.HandleFunc("GET /panel/mobile.js", p.mobileScript)
 	p.mux.HandleFunc("GET /panel/api/overview", p.withAuth(p.overview))
+	p.mux.HandleFunc("GET /panel/api/identities", p.withAuth(p.identities))
 	p.mux.HandleFunc("GET /panel/api/update", p.withAuth(p.updateStatus))
 	p.mux.HandleFunc("POST /panel/api/update/apply", p.withAuth(p.updateApply))
 	p.mux.HandleFunc("GET /panel/api/logs", p.withAuth(p.logsHandler))

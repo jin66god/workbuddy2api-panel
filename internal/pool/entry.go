@@ -140,6 +140,18 @@ type Status struct {
 	// 误以为"没记录"，实际是零值被 omitempty 省略）。
 	ConsecutiveFails int       `json:"consecutive_fails"`
 	DegradeUntil     time.Time `json:"degrade_until,omitempty"` // 连败降权截止（非零且未过 = 降权中）
+	// RenewDead 不可续期态：refresh token 已被上游作废（12153），access token 只剩
+	// 无状态验签这一条命，到期即死。与 cooling/disabled 正交，面板必须单独展示，
+	// 否则运维会把它当成「健康」或「临时限流」，直到 AT 过期才发现救不回来。
+	RenewDead bool `json:"renew_dead"`
+	// RenewDeadAt 转入不可续期态的时刻（零值 = 未标记）。
+	RenewDeadAt time.Time `json:"renew_dead_at,omitempty"`
+	// ATExpiresAt access token 的到期时刻（auth.expiresAt 原值）。renew_dead 时它是
+	// 硬截止：到这一刻账号必死，必须在此之前重登。
+	ATExpiresAt time.Time `json:"at_expires_at,omitempty"`
+	// ATRemainingDays AT 剩余天数（向上取整；<0 表示已过期）。仅为面板排序/告警方便，
+	// 由 ATExpiresAt 派生，不落盘。
+	ATRemainingDays int `json:"at_remaining_days,omitempty"`
 	// 运行态（不持久化）：在途请求数 + 熔断器状态。
 	InFlight     int       `json:"in_flight"`
 	BreakerFails int       `json:"breaker_fails"`
@@ -272,6 +284,11 @@ type entry struct {
 	// 重学（再吃 2 次失败才禁用，期间每次都白打一轮上游）；清零点（refresh/chat 成功、
 	// 手工复活）同样落盘，重启后不残留旧计数。
 	sessionDeadFails int
+	// renewDeadAt 「refresh token 已被上游作废、access token 尚未被验证」的标记时刻
+	// （零值 = 未标记）。语义见 Status.RenewDead：refresh 链路已断，AT 只剩无状态
+	// 验签的寿命。与 sessionDeadFails 正交（后者是「已判死」的进度）。
+	// 清零点：refresh 成功（ClearSessionDead）、手工复活、换上新凭证（Reconcile）。
+	renewDeadAt time.Time
 	// accountRestrictedFails 连续 11140「request illegal」账号限制计数。上游对
 	// 账号下发限制（异常行为/风控）后重登无效、只能申诉；但单次也可能来自上游
 	// 瞬时风控误判。与 sessionDeadFails 同构：连续 N 次（accountRestrictedThreshold）
@@ -502,6 +519,9 @@ type stateAccount struct {
 	// SessionDeadFails 连续 12153 计数（判定 session 死亡的进度）。持久化以保留
 	// 「重启后连续计数继续累计」。
 	SessionDeadFails int `json:"session_dead_fails"`
+	// RenewDeadAt 不可续期态的标记时刻（零值 = 未标记）。持久化：重启后仍要让运维
+	// 看到「这个号已经救不回来了」，否则重启即失忆、面板重新显示健康。
+	RenewDeadAt *time.Time `json:"renew_dead_at,omitempty"`
 	// ConsecutiveFails 连续失败计数（连败降权进度，见 entry.consecutiveFails）。
 	ConsecutiveFails int `json:"consecutive_fails"`
 	// DegradeUntil 连败降权截止（issue #114）。仅未过期才持久化（落盘/恢复均惰性
