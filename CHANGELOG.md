@@ -1,3 +1,26 @@
+## v1.28.13（2026-12-10）
+
+### 修复
+
+- **死号不再被「本地 AT 未过期」永久豁免**：余额刷新拿到 `token_rejected` 后刷新失败，
+  原逻辑用本地 `expiresAt` 判定「access token 仍有效」而跳过计死，但那一刻 AT 已经被
+  上游 401 拒掉。死号因此留在池里每 5 分钟空刷一次 401、面板还显示健康（issue #14
+  的 7 天日志里三个号刷了约 1700 次仍从未出池）。现在区分「本次已实打上游被 401」
+  与「只刷新未验证」，前者直接计入 session dead。
+- **新增「不可续期」态**：refresh token 已被上游作废、access token 尚未被验证的账号，
+  单独透出 `renew_dead` / `renew_dead_at` / `at_expires_at` / `at_remaining_days`，
+  与冷却/禁用/暂停正交并持久化；refresh 成功、手工复活、换新凭证时清除。运维据此
+  按 AT 剩余天数安排重登，而不是等 AT 过期才发现救不回来。
+- **新增 `GET /panel/api/identities`**：只返回 `uid` 与 `rt_sha8` / `at_sha8` 指纹和
+  实例名，用于两台面板之间 diff 同一个 refresh token 是否被多处共用（已实测一例：
+  同 uid 在首尔活跃、在圣何塞一天 68 次 revoked）。
+
+### 测试
+
+- 新增 `TestRenewDeadLifecycle`（幂等、两种清除路径、AT 剩余天数）与
+  `TestRenewDeadPersistRoundTrip`（state 快照往返）。
+- `go test ./internal/pool/ ./internal/scheduler/ ./internal/server/ ./internal/panel/` 全绿。
+
 ## v1.28.12（2026-12-07）
 
 ### 界面
