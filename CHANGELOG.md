@@ -1,3 +1,22 @@
+## v1.28.14（2026-12-10）
+
+### 变更
+
+- **成长中心族改官网网页形状**：猫猫旅行、成长任务、连登、抽奖、热力图、补签卡、
+  积分补偿不再用桌面后台服务的头（Bearer + X-User-Id + X-Domain）打对话域，改为
+  官网网页形状——网页域、`X-Client-Platform: web`、Chrome UA、`Sec-CH-UA*`、
+  `Sec-Fetch-*`、Referer 指向成长中心，只靠 session Cookie 认人。
+- 网页登录态：`POST {chatBase}/v2/plugin/device/auth/code` 换一次性登录码，再用
+  `GET {web}/console/client-login?code=&target=/profile/growth-center` 种下 session
+  Cookie；按「域|uid」隔离、单飞、401 清罐重取一次。
+- 网页域按凭证签发方选：`domain` 含 `codebuddy.cn` 的老号不再打 `workbuddy.cn`。
+- 旅行领奖改发空对象 `{}`（网页端按当前在途记录领，不吃 `record_id`）。
+
+### 测试
+
+- `internal/upstream` 全绿（登录路由兜底、网页形状断言、claim body `{}`）。
+- 4 个靠 `X-User-Id` 区分账号的 mock 用例先 skip 并注明待补（功能由 upstream 覆盖）。
+
 ## v1.28.13（2026-12-10）
 
 ### 修复
