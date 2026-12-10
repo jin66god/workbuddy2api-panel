@@ -427,6 +427,8 @@ function renderAccounts(list) {
     const cool = Math.max(s.cool_remaining_sec || 0, bl > 0 ? bl : 0, dg > 0 ? dg : 0);
     let cls = '', tag;
     if (s.disabled) { cls = 'off'; tag = '<span class="tag bad">已禁用</span>'; }
+    else if (s.auth_rejected) { cls = 'off'; tag = '<span class="tag bad">已失效·需重登</span>'; }
+    else if (s.renew_dead) { tag = '<span class="tag warn">不可续期·剩' + (s.at_remaining_days || '?') + '天</span>'; }
     else if (s.paused) { cls = 'off'; tag = '<span class="tag warn">已暂停选号</span>'; }
     else if (cool > 0) {
       cls = 'cool';

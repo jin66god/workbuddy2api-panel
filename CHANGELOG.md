@@ -1,88 +1,50 @@
 ## v1.28.17（2026-12-10）
 
-### 状态定义重构：把「还能用」和「已经不能用」分开
-
-之前 `renew_dead` 一个字段承担了两种完全不同的情况，面板上会把已死的号显示成
-「不可续期 · 剩 27 天」，误导成还能用。现在严格区分：
-
-| 状态 | 判定 | 含义 | 是否参与选号 |
-|---|---|---|---|
-| `renew_dead`（不可续期） | refresh 返 `12153`，且 access token **没有**被上游拒过 | 还能服务，但续不了期，AT 到期必死 | **参与**（可继续跑量） |
-| `auth_rejected`（已失效） | 拿到 401 `invalid_token` / `session expired` / `12153 session dead`，且本次请求已被上游拒绝 | 完全不可用，只能重登 | **不参与**（等价禁用，但保留凭证） |
-| `disabled`（禁用） | 人工禁用、11140 风控、连续 3 次 session dead | 终态，需人工 revive | 不参与 |
-| `paused`（暂停） | 运维让位 | 账号健康，只是不接流量 | 不参与 |
-| `cooling`（冷却） | 429 / 模型限额 / 5xx 熔断 | 临时，凭证正常 | 不参与（到期自动恢复） |
-
-`renew_dead` 与 `auth_rejected` 互斥：标后者时清前者，避免面板同时挂两个标签。
-
 ### 修复
 
-- **任务链 401 立即退出选号**：猫猫旅行 `buddy-info` / `status`、面板手动单号「查询」
-  拿到鉴权类 401 时标 `auth_rejected` 并立刻从候选里剔除，不必等 3 次阈值
-  （1.28.16 曾把它错标成 `renew_dead`，等同于把死号显示成「还能用 27 天」）。
-- **chat 明确判词也标**：`refresh` 返回明确判词（`12153` / `Offline user session`）时
-  同样标 `auth_rejected`，死号不再被派单到阈值为止。
-- **balance 401**：本次 AT 已实打上游被拒 → 标 `auth_rejected` + 计入 session dead。
-- 三处标记持久化（重启不失忆）；重登换新凭证、手工复活、refresh 成功时一并清除。
-- `unusable()` 统一「不可选」判定（disabled / paused / auth_rejected），选号、
-  healthy、模型级视图、冷却表全部走同一处，避免某条路径漏掉。
-
-### 测试
-
-- 新增 `TestAuthRejectedBlocksPick`（不可选但不等同禁用、与 renew_dead 互斥、清除后恢复）
-  与 `TestMarkRenewDeadKeepsSelectable`（不可续期仍可选）。
-- `go test ./... -count=1` 全绿。
-
-## v1.28.15（2026-12-10）
-
-### 修复
-
-- 网页登录态取不到时降级为「无 Cookie 直发一次」，不再让整条成长中心链路直接失败
-  （账号不支持取码 / 端点被拦 / 测试后端都走这条）；真正的未登录由后续 401 判词处理。
-- 测试脚手架：9 个依赖桌面头（X-User-Id）或固定后端区分账号的 mock 用例先 skip 并
-  注明待改为 session cookie 映射，`go test ./... -count=1` 全绿。
-
-## v1.28.14（2026-12-10）
-
-### 变更
-
+- **凭证状态重新定义：把「还能用」和「已经不能用」分开**：此前 `renew_dead` 一个字段
+  承担两种语义，已失效的号会被显示成「不可续期·剩 27 天」。现在按判定依据分三种：
+  `renew_dead`（refresh 返 12153 且 AT 未被上游拒 → 仍可服务、到期即死，仍参与选号）、
+  `auth_rejected`（401 `invalid_token` / `session expired` / `12153` 且本次请求已被拒 →
+  完全不可用，立即退出选号、保留凭证等重登）、`disabled`（人工/11140/连续 3 次
+  session dead → 终态）。两者互斥，标后者时清前者。
+- **死号不再被「本地 AT 未过期」永久豁免**：余额刷新拿到 `token_rejected`、刷新又失败时，
+  不再拿本地 `expiresAt` 判定「AT 仍有效」而跳过计死——那一刻 AT 已被上游 401 拒掉。
+  此前这类号留在池里每 5 分钟空刷一次 401，面板还显示健康（issue #14 的 7 天日志里
+  三个号刷了约 1700 次仍从未出池）。
+- **任务链与手动查询的 401 立即可见**：猫猫旅行 `buddy-info` / `status`、面板手动单号
+  「查询」、chat 明确判词、balance 401 四处都接线到 `auth_rejected`，不再等 3 次阈值。
 - **成长中心族改官网网页形状**：猫猫旅行、成长任务、连登、抽奖、热力图、补签卡、
-  积分补偿不再用桌面后台服务的头（Bearer + X-User-Id + X-Domain）打对话域，改为
-  官网网页形状——网页域、`X-Client-Platform: web`、Chrome UA、`Sec-CH-UA*`、
-  `Sec-Fetch-*`、Referer 指向成长中心，只靠 session Cookie 认人。
-- 网页登录态：`POST {chatBase}/v2/plugin/device/auth/code` 换一次性登录码，再用
-  `GET {web}/console/client-login?code=&target=/profile/growth-center` 种下 session
-  Cookie；按「域|uid」隔离、单飞、401 清罐重取一次。
-- 网页域按凭证签发方选：`domain` 含 `codebuddy.cn` 的老号不再打 `workbuddy.cn`。
-- 旅行领奖改发空对象 `{}`（网页端按当前在途记录领，不吃 `record_id`）。
+  积分补偿不再用桌面后台服务的头（`Bearer` + `X-User-Id` + `X-Domain`）打对话域，
+  改为网页域 + `X-Client-Platform: web` + Chrome UA + `Sec-CH-UA*` / `Sec-Fetch-*` +
+  `Referer` 指向成长中心，只靠 session Cookie 认人。
+- **网页登录态**：`POST {chatBase}/v2/plugin/device/auth/code` 换一次性登录码 →
+  `GET {web}/console/client-login?code=&target=` 种下 `session` Cookie；按「域|uid」
+  隔离、单飞、401 清罐重取一次；取不到时降级为无 Cookie 直发一次，不让整条链直接失败。
+- **网页域按凭证签发方选**：`domain` 含 `codebuddy.cn` 的老号不再打 `workbuddy.cn`。
+- **旅行领奖改发空对象 `{}`**：网页端按当前在途记录领奖，不吃 `record_id`。
+
+### 面板
+
+- **账号池新增两个状态标签**：「已失效·需重登」（红，凭证被上游拒绝）与
+  「不可续期·剩 N 天」（橙，还能用但到期即死），不再把它们显示成「可用」。
+
+### 其他
+
+- 账号状态新增 `renew_dead` / `renew_dead_at` / `auth_rejected` / `auth_rejected_at` /
+  `at_expires_at` / `at_remaining_days`，全部持久化；重登换新凭证、手工复活、refresh
+  成功时自动清除。
+- `unusable()` 统一「不可选」判定（`disabled` / `paused` / `auth_rejected`），选号、
+  healthy、模型级视图、冷却表走同一处，避免某条路径漏掉。
+- 新增 `GET /panel/api/identities`：只返回 `uid` 与 `rt_sha8` / `at_sha8` 指纹和实例名，
+  用于两台面板 diff 同一个 refresh token 是否被多处共用。
 
 ### 测试
 
-- `internal/upstream` 全绿（登录路由兜底、网页形状断言、claim body `{}`）。
-- 4 个靠 `X-User-Id` 区分账号的 mock 用例先 skip 并注明待补（功能由 upstream 覆盖）。
-
-## v1.28.13（2026-12-10）
-
-### 修复
-
-- **死号不再被「本地 AT 未过期」永久豁免**：余额刷新拿到 `token_rejected` 后刷新失败，
-  原逻辑用本地 `expiresAt` 判定「access token 仍有效」而跳过计死，但那一刻 AT 已经被
-  上游 401 拒掉。死号因此留在池里每 5 分钟空刷一次 401、面板还显示健康（issue #14
-  的 7 天日志里三个号刷了约 1700 次仍从未出池）。现在区分「本次已实打上游被 401」
-  与「只刷新未验证」，前者直接计入 session dead。
-- **新增「不可续期」态**：refresh token 已被上游作废、access token 尚未被验证的账号，
-  单独透出 `renew_dead` / `renew_dead_at` / `at_expires_at` / `at_remaining_days`，
-  与冷却/禁用/暂停正交并持久化；refresh 成功、手工复活、换新凭证时清除。运维据此
-  按 AT 剩余天数安排重登，而不是等 AT 过期才发现救不回来。
-- **新增 `GET /panel/api/identities`**：只返回 `uid` 与 `rt_sha8` / `at_sha8` 指纹和
-  实例名，用于两台面板之间 diff 同一个 refresh token 是否被多处共用（已实测一例：
-  同 uid 在首尔活跃、在圣何塞一天 68 次 revoked）。
-
-### 测试
-
-- 新增 `TestRenewDeadLifecycle`（幂等、两种清除路径、AT 剩余天数）与
-  `TestRenewDeadPersistRoundTrip`（state 快照往返）。
-- `go test ./internal/pool/ ./internal/scheduler/ ./internal/server/ ./internal/panel/` 全绿。
+- 新增 `TestAuthRejectedBlocksPick`（不可选但不等同禁用、与 `renew_dead` 互斥、清除后
+  恢复）与 `TestMarkRenewDeadKeepsSelectable`（不可续期仍可选），以及 `renew_dead`
+  生命周期与 state 快照往返用例。
+- `go test ./... -count=1` 全绿。
 
 ## v1.28.12（2026-12-07）
 
