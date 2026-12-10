@@ -46,6 +46,16 @@ func (b *sweepBackend) handler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		b.reqs.Add(1)
 		isMP := r.Header.Get("X-Client-Platform") == "miniprogram"
+		// 成长中心族已改网页形状：登录码与 client-login 在这里兜底。
+		if r.URL.Path == "/v2/plugin/device/auth/code" {
+			w.Write([]byte(`{"code":0,"data":{"deviceCode":"testcode1234"}}`))
+			return
+		}
+		if r.URL.Path == "/console/client-login" {
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "test", Path: "/"})
+			w.Write([]byte(`{}`))
+			return
+		}
 		switch {
 		case r.URL.Path == "/v2/activity/growth/tasks":
 			if b.listFn != nil {

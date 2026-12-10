@@ -6,21 +6,29 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/linguo2625469/workbuddy2api-panel/internal/auth"
 )
 
-// travelPath 断言请求打到 growth 域的正确路径（BASE 走 chatBase，无 /v2 前缀）。
+// travelPath 断言请求按官网网页形状打到 growth 路径：网页域、无 Authorization /
+// X-User-Id、X-Client-Platform=web、Referer 指向成长中心。
 func travelPath(r *http.Request, want string) error {
 	if r.URL.Path != want {
 		return errors.New("wrong path: " + r.URL.Path)
 	}
-	if r.Header.Get("Authorization") != "Bearer at" {
-		return errors.New("missing Authorization")
+	if a := r.Header.Get("Authorization"); a != "" {
+		return errors.New("网页形状不应带 Authorization: " + a)
 	}
-	if r.Header.Get("X-User-Id") != "u1" {
-		return errors.New("missing X-User-Id")
+	if r.Header.Get("X-User-Id") != "" {
+		return errors.New("网页形状不应带 X-User-Id")
+	}
+	if got := r.Header.Get("X-Client-Platform"); got != "web" {
+		return errors.New("X-Client-Platform = " + got)
+	}
+	if !strings.Contains(r.Header.Get("Referer"), "/profile/growth-center") {
+		return errors.New("missing Referer growth-center: " + r.Header.Get("Referer"))
 	}
 	return nil
 }
@@ -103,8 +111,8 @@ func TestTravelClaimReturnsReward(t *testing.T) {
 	if reward != 9 {
 		t.Errorf("reward=%d want 9", reward)
 	}
-	if !bytes.Contains(got, []byte(`"record_id":42`)) {
-		t.Errorf("claim body missing record_id: %s", got)
+	if strings.TrimSpace(string(got)) != "{}" {
+		t.Errorf("网页 claim 应发空对象 {}，实际: %s", got)
 	}
 }
 

@@ -11,6 +11,9 @@ import (
 // TestGrowthStreakParsesDays 解析 data.streak.days（probe_active.py 同口径）。
 func TestGrowthStreakParsesDays(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveWebLogin(w, r) {
+			return
+		}
 		if r.URL.Path != "/activity/growth/streak" {
 			t.Errorf("path=%s want /activity/growth/streak", r.URL.Path)
 		}
@@ -21,7 +24,7 @@ func TestGrowthStreakParsesDays(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL}
+	c := &Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL, WebBaseCN: srv.URL}
 	days, err := c.GrowthStreak(&auth.Auth{AccessToken: "at", UID: "u1"})
 	if err != nil {
 		t.Fatalf("GrowthStreak: %v", err)
@@ -34,11 +37,14 @@ func TestGrowthStreakParsesDays(t *testing.T) {
 // TestGrowthStreakDefaultZero 缺 streak/days 字段 → 0（days==0 即自检告警信号）。
 func TestGrowthStreakDefaultZero(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveWebLogin(w, r) {
+			return
+		}
 		w.Write([]byte(`{"code":0,"data":{}}`))
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL}
+	c := &Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL, WebBaseCN: srv.URL}
 	days, err := c.GrowthStreak(&auth.Auth{AccessToken: "at", UID: "u1"})
 	if err != nil {
 		t.Fatalf("GrowthStreak: %v", err)
@@ -51,12 +57,15 @@ func TestGrowthStreakDefaultZero(t *testing.T) {
 // TestGrowthStreakServerError HTTP 非 2xx → *Error。
 func TestGrowthStreakServerError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveWebLogin(w, r) {
+			return
+		}
 		w.WriteHeader(500)
 		w.Write([]byte(`boom`))
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL}
+	c := &Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL, WebBaseCN: srv.URL}
 	if _, err := c.GrowthStreak(&auth.Auth{AccessToken: "at", UID: "u1"}); err == nil {
 		t.Fatal("want error on 500")
 	}
@@ -65,12 +74,15 @@ func TestGrowthStreakServerError(t *testing.T) {
 // TestGrowthStreakBusinessCode 业务 code 非 0 → 错误（非 2xx 之外的静默失败也要能被观测）。
 func TestGrowthStreakBusinessCode(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveWebLogin(w, r) {
+			return
+		}
 		w.WriteHeader(200)
 		w.Write([]byte(`{"code":12000,"msg":"internal"}`))
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL}
+	c := &Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL, WebBaseCN: srv.URL}
 	if _, err := c.GrowthStreak(&auth.Auth{AccessToken: "at", UID: "u1"}); err == nil {
 		t.Fatal("want error on non-zero business code")
 	}

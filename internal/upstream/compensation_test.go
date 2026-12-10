@@ -12,6 +12,9 @@ import (
 func compensationServer(t *testing.T, body string) *Client {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveWebLogin(w, r) {
+			return
+		}
 		if r.URL.Path != "/billing/meter/compensation-status" {
 			t.Errorf("path=%s want /billing/meter/compensation-status", r.URL.Path)
 		}
@@ -21,7 +24,7 @@ func compensationServer(t *testing.T, body string) *Client {
 		w.Write([]byte(body))
 	}))
 	t.Cleanup(srv.Close)
-	return &Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL}
+	return &Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL, WebBaseCN: srv.URL}
 }
 
 // TestGetCompensationStatusParsesAllFields 全字段解析（issue #189 实测口径）。
@@ -73,12 +76,15 @@ func TestGetCompensationStatusNoActivityIsNotError(t *testing.T) {
 // TestGetCompensationStatusServerError HTTP 非 2xx → error。
 func TestGetCompensationStatusServerError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveWebLogin(w, r) {
+			return
+		}
 		w.WriteHeader(500)
 		w.Write([]byte(`boom`))
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL}
+	c := &Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL, WebBaseCN: srv.URL}
 	if _, err := c.GetCompensationStatus(&auth.Auth{AccessToken: "at", UID: "u1"}); err == nil {
 		t.Fatal("want error on 500")
 	}
@@ -87,12 +93,15 @@ func TestGetCompensationStatusServerError(t *testing.T) {
 // TestGetCompensationStatusBusinessCode 业务 code 非 0 → error。
 func TestGetCompensationStatusBusinessCode(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveWebLogin(w, r) {
+			return
+		}
 		w.WriteHeader(200)
 		w.Write([]byte(`{"code":10001,"msg":"企业账号不支持该操作"}`))
 	}))
 	defer srv.Close()
 
-	c := &Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL}
+	c := &Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL, WebBaseCN: srv.URL}
 	if _, err := c.GetCompensationStatus(&auth.Auth{AccessToken: "at", UID: "u1"}); err == nil {
 		t.Fatal("want error on non-zero business code")
 	}

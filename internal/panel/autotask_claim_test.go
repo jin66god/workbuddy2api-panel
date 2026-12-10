@@ -22,6 +22,15 @@ func TestRunAutoAllClaimsDoneButUnclaimed(t *testing.T) {
 
 	var claims int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/plugin/device/auth/code" {
+			w.Write([]byte(`{"code":0,"data":{"deviceCode":"testcode1234"}}`))
+			return
+		}
+		if r.URL.Path == "/console/client-login" {
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "test", Path: "/"})
+			w.Write([]byte(`{}`))
+			return
+		}
 		switch {
 		case r.URL.Path == "/v2/activity/growth/tasks":
 			// 唯一存在且已达标（5/5）未完成领取的任务；accept_status=accepted，
@@ -86,6 +95,15 @@ func TestRunAutoAllSkipsClaimedTask(t *testing.T) {
 
 	var claims int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/plugin/device/auth/code" {
+			w.Write([]byte(`{"code":0,"data":{"deviceCode":"testcode1234"}}`))
+			return
+		}
+		if r.URL.Path == "/console/client-login" {
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "test", Path: "/"})
+			w.Write([]byte(`{}`))
+			return
+		}
 		switch {
 		case r.URL.Path == "/v2/activity/growth/tasks":
 			json.NewEncoder(w).Encode(map[string]any{

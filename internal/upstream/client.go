@@ -972,6 +972,11 @@ type apiEnvelope struct {
 // Client 上游 HTTP 客户端。Base 字段可覆盖便于测试。
 type Client struct {
 	HTTP *http.Client
+	// webSess 官网网页登录态（Cookie 罐，按「域|uid」隔离）：成长中心族接口
+	// （猫猫旅行/成长任务/连登/抽奖/热力图/补签卡/积分补偿）按官网网页形状发，
+	// 只靠这个罐里的 session Cookie 认人。
+	webSess     *webSessions
+	webSessOnce sync.Once
 
 	// ChatHTTP 聊天 SSE 专用 client：无总时长上限（Timeout=0），首字节由
 	// Transport.ResponseHeaderTimeout 约束，流中空闲由 IdleTimeout 约束。
