@@ -1,13 +1,37 @@
-## v1.28.16（2026-12-10）
+## v1.28.17（2026-12-10）
+
+### 状态定义重构：把「还能用」和「已经不能用」分开
+
+之前 `renew_dead` 一个字段承担了两种完全不同的情况，面板上会把已死的号显示成
+「不可续期 · 剩 27 天」，误导成还能用。现在严格区分：
+
+| 状态 | 判定 | 含义 | 是否参与选号 |
+|---|---|---|---|
+| `renew_dead`（不可续期） | refresh 返 `12153`，且 access token **没有**被上游拒过 | 还能服务，但续不了期，AT 到期必死 | **参与**（可继续跑量） |
+| `auth_rejected`（已失效） | 拿到 401 `invalid_token` / `session expired` / `12153 session dead`，且本次请求已被上游拒绝 | 完全不可用，只能重登 | **不参与**（等价禁用，但保留凭证） |
+| `disabled`（禁用） | 人工禁用、11140 风控、连续 3 次 session dead | 终态，需人工 revive | 不参与 |
+| `paused`（暂停） | 运维让位 | 账号健康，只是不接流量 | 不参与 |
+| `cooling`（冷却） | 429 / 模型限额 / 5xx 熔断 | 临时，凭证正常 | 不参与（到期自动恢复） |
+
+`renew_dead` 与 `auth_rejected` 互斥：标后者时清前者，避免面板同时挂两个标签。
 
 ### 修复
 
-- **任务链 401 也标「不可续期」**：猫猫旅行（buddy-info / status 两处）拿到
-  `token_rejected` / `session dead` 时调用 `MarkRenewDead`。任务链不像余额刷新那样
-  每 5 分钟轮询，以前这种号在面板上会一直显示健康，直到 access token 过期才发现
-  救不回来。
-- **面板手动单号「查询」也标**：在账号详情点余额查询拿到鉴权类 401 时同样标记，
-  不必等定时轮次。
+- **任务链 401 立即退出选号**：猫猫旅行 `buddy-info` / `status`、面板手动单号「查询」
+  拿到鉴权类 401 时标 `auth_rejected` 并立刻从候选里剔除，不必等 3 次阈值
+  （1.28.16 曾把它错标成 `renew_dead`，等同于把死号显示成「还能用 27 天」）。
+- **chat 明确判词也标**：`refresh` 返回明确判词（`12153` / `Offline user session`）时
+  同样标 `auth_rejected`，死号不再被派单到阈值为止。
+- **balance 401**：本次 AT 已实打上游被拒 → 标 `auth_rejected` + 计入 session dead。
+- 三处标记持久化（重启不失忆）；重登换新凭证、手工复活、refresh 成功时一并清除。
+- `unusable()` 统一「不可选」判定（disabled / paused / auth_rejected），选号、
+  healthy、模型级视图、冷却表全部走同一处，避免某条路径漏掉。
+
+### 测试
+
+- 新增 `TestAuthRejectedBlocksPick`（不可选但不等同禁用、与 renew_dead 互斥、清除后恢复）
+  与 `TestMarkRenewDeadKeepsSelectable`（不可续期仍可选）。
+- `go test ./... -count=1` 全绿。
 
 ## v1.28.15（2026-12-10）
 

@@ -479,7 +479,7 @@ func (p *Pool) ModelBlockedForRealm(model, realm string) ModelBlockStatus {
 		}
 		// 暂停选号（paused）号与禁用号同口径跳过：它此刻不可选，「能服务」的
 		// 证明不成立——否则一个暂停的健康号会掩盖「其余号全被模型级冷却挡住」。
-		if e.disabled || e.paused {
+		if e.unusable() {
 			continue // 禁用/暂停号不参与：它们的不可用与模型无关
 		}
 		if !e.modelCooled(now, model) {

@@ -190,6 +190,7 @@ func (p *Pool) applyAccountsLocked(accounts map[string]stateAccount) {
 			softStreak:               s.SoftStreak,
 			sessionDeadFails:         s.SessionDeadFails,
 			renewDeadAt:              timeOrZeroPtr(s.RenewDeadAt),
+			authRejectedAt:           timeOrZeroPtr(s.AuthRejectedAt),
 			consecutiveFails:         s.ConsecutiveFails,
 		}
 		// 到期快照按当前时刻惰性清洗：已过期、零剩余或超出总余额的脏数据不恢复。
@@ -351,6 +352,10 @@ func (p *Pool) stateOverviewLocked() stateFile {
 		if !e.renewDeadAt.IsZero() {
 			t := e.renewDeadAt
 			s.RenewDeadAt = &t
+		}
+		if !e.authRejectedAt.IsZero() {
+			t := e.authRejectedAt
+			s.AuthRejectedAt = &t
 		}
 		if e.disabled {
 			s.Reason = e.reason

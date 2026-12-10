@@ -71,7 +71,7 @@ func (p *Pool) ModelLockView() []ModelLockRow {
 
 	for _, e := range p.byUID {
 		realm := e.a.Realm()
-		if e.disabled || e.paused {
+		if e.unusable() {
 			continue
 		}
 		routable[realm]++

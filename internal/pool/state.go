@@ -66,6 +66,40 @@ func (p *Pool) ClearSessionDead(uid string) {
 		e.renewDeadAt = time.Time{}
 		p.dirty.Store(true)
 	}
+	// 凭证被上游拒绝的标记同样在「证明未死/换新凭证」时清掉。
+	if !e.authRejectedAt.IsZero() {
+		e.authRejectedAt = time.Time{}
+		p.dirty.Store(true)
+	}
+}
+
+// MarkAuthRejected 标记「凭证已被上游明确拒绝」：401 invalid_token / session expired，
+// 或 12153 session dead 且本次请求已经拿 AT 实打过上游。这种号**完全不可用**，只有
+// 重登一条路；标记后立即不参与选号（unusable），但不禁用（保留凭证等重登覆盖）。
+// 与 MarkRenewDead 严格区分：后者是「还能用但续不了期」。
+func (p *Pool) MarkAuthRejected(uid string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e, ok := p.byUID[uid]
+	if !ok || !e.authRejectedAt.IsZero() {
+		return
+	}
+	e.authRejectedAt = time.Now()
+	// 同一时刻不再算「不可续期」：两个状态互斥，避免面板同时挂两个标签。
+	e.renewDeadAt = time.Time{}
+	p.dirty.Store(true)
+}
+
+// ClearAuthRejected 清「凭证被拒绝」标记（重登换新凭证、手工复活时调用）。
+func (p *Pool) ClearAuthRejected(uid string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e, ok := p.byUID[uid]
+	if !ok || e.authRejectedAt.IsZero() {
+		return
+	}
+	e.authRejectedAt = time.Time{}
+	p.dirty.Store(true)
 }
 
 // MarkRenewDead 标记「refresh token 已被上游作废（12153）、access token 尚未被
@@ -776,6 +810,8 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 		ConsecutiveFails:     e.consecutiveFails,
 		DegradeUntil:         e.degradeUntil,
 		RenewDead:            !e.renewDeadAt.IsZero(),
+		AuthRejected:         !e.authRejectedAt.IsZero(),
+		AuthRejectedAt:       e.authRejectedAt,
 		RenewDeadAt:          e.renewDeadAt,
 		ATExpiresAt:          atExpires,
 		ATRemainingDays:      atDays,

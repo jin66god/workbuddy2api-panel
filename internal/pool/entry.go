@@ -152,6 +152,14 @@ type Status struct {
 	// ATRemainingDays AT 剩余天数（向上取整；<0 表示已过期）。仅为面板排序/告警方便，
 	// 由 ATExpiresAt 派生，不落盘。
 	ATRemainingDays int `json:"at_remaining_days,omitempty"`
+	// AuthRejected 凭证已被上游明确拒绝（401 invalid_token / session expired /
+	// 12153 session dead），**完全不可用**，只能重登。与 RenewDead 严格区分：
+	//   RenewDead  = RT 死、AT 未经上游验证 → 仍可服务，到期即死（能跑量）
+	//   AuthRejected = AT 已被上游拒 → 一点都用不了（必须重登）
+	// 该状态下账号不参与选号（等价禁用），但保留凭证以便重登覆盖。
+	AuthRejected bool `json:"auth_rejected"`
+	// AuthRejectedAt 转入「已失效」的时刻（零值 = 未标记）。
+	AuthRejectedAt time.Time `json:"auth_rejected_at,omitempty"`
 	// 运行态（不持久化）：在途请求数 + 熔断器状态。
 	InFlight     int       `json:"in_flight"`
 	BreakerFails int       `json:"breaker_fails"`
@@ -289,6 +297,10 @@ type entry struct {
 	// 验签的寿命。与 sessionDeadFails 正交（后者是「已判死」的进度）。
 	// 清零点：refresh 成功（ClearSessionDead）、手工复活、换上新凭证（Reconcile）。
 	renewDeadAt time.Time
+	// authRejectedAt 凭证被上游明确拒绝（AT 也 401）的标记时刻。与 renewDeadAt 严格
+	// 区分：后者是「还能用但续不了期」，前者是「完全不可用，必须重登」。
+	// 不参与选号（unusable），清零点同 renewDeadAt。
+	authRejectedAt time.Time
 	// accountRestrictedFails 连续 11140「request illegal」账号限制计数。上游对
 	// 账号下发限制（异常行为/风控）后重登无效、只能申诉；但单次也可能来自上游
 	// 瞬时风控误判。与 sessionDeadFails 同构：连续 N 次（accountRestrictedThreshold）
@@ -352,8 +364,14 @@ func (e *entry) modelCostOf(model string, now time.Time) (modelCostEntry, bool) 
 // healthy 报告账号当前是否可选（未禁用、未处于任一冷却/熔断/连败降权期）。
 // 连败降权与冷却/熔断同入本判定（取更长者不叠加：三个截止是并列的或门，
 // 只要任一未到期即不可选，天然「并存取更远者」——不需要显式比较长短）。
+// unusable 不可参与选号：禁用 / 暂停 / 凭证已被上游拒绝（需重登）。
+// 「不可续期」（renewDeadAt）不在此列——那种号还能服务，只是到期会死。
+func (e *entry) unusable() bool {
+	return e.disabled || e.paused || !e.authRejectedAt.IsZero()
+}
+
 func (e *entry) healthy(now time.Time) bool {
-	if e.disabled || e.paused {
+	if e.unusable() {
 		return false
 	}
 	if !e.until.IsZero() && now.Before(e.until) {
@@ -374,7 +392,7 @@ func (e *entry) healthy(now time.Time) bool {
 // healthyForModel 与 ServableNow 共用本谓词，保证 chat 选号与探活口径一致。
 // 调用方负责 now 与冷却有效性的判断（本方法只看形态，不看冷却是否已过期）。
 func (e *entry) modelExempt() bool {
-	if e.disabled || e.paused || !e.until.IsZero() || !e.degradeUntil.IsZero() || !e.breakerUntil.IsZero() {
+	if e.unusable() || !e.until.IsZero() || !e.degradeUntil.IsZero() || !e.breakerUntil.IsZero() {
 		return false
 	}
 	for _, mc := range e.modelCooldowns {
@@ -408,7 +426,7 @@ func (e *entry) modelCooled(now time.Time, reqModel string) bool {
 // 任意多个模型同时限流：被 B 限流的账号对 A 请求仍可选（A 不在 modelCooldowns 拦截
 // 且账号级 healthy 成立）。空 reqModel / 未记录模型 → 等价 healthy。
 func (e *entry) healthyForModel(now time.Time, reqModel string) bool {
-	if e.disabled || e.paused {
+	if e.unusable() {
 		return false
 	}
 	if e.modelCooled(now, reqModel) {
@@ -522,6 +540,8 @@ type stateAccount struct {
 	// RenewDeadAt 不可续期态的标记时刻（零值 = 未标记）。持久化：重启后仍要让运维
 	// 看到「这个号已经救不回来了」，否则重启即失忆、面板重新显示健康。
 	RenewDeadAt *time.Time `json:"renew_dead_at,omitempty"`
+	// AuthRejectedAt 凭证被上游拒绝的时刻（零值 = 未标记）。
+	AuthRejectedAt *time.Time `json:"auth_rejected_at,omitempty"`
 	// ConsecutiveFails 连续失败计数（连败降权进度，见 entry.consecutiveFails）。
 	ConsecutiveFails int `json:"consecutive_fails"`
 	// DegradeUntil 连败降权截止（issue #114）。仅未过期才持久化（落盘/恢复均惰性

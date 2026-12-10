@@ -930,6 +930,10 @@ func (s *Scheduler) runBalanceRefresh(staggered bool) {
 							s.cfg.Pool.MarkRenewDead(uid)
 							return
 						}
+						if atRejected {
+							// 本次 AT 已被上游 401 拒：完全不可用，立即退出选号。
+							s.cfg.Pool.MarkAuthRejected(uid)
+						}
 						if s.cfg.Pool.NoteSessionDead(uid) {
 							log.Printf("WARN: [scheduler] 账号 %s 连续 %d 次 token 失效 → 禁用（需重新登录）",
 								logfmt.Label(uid, a.Nickname), pool.SessionDeadThreshold())

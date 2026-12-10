@@ -842,7 +842,7 @@ func (p *Panel) accountBalance(w http.ResponseWriter, r *http.Request) {
 		// 以前只能等定时 balance 轮次才可能被发现。
 		var ue *upstream.Error
 		if errors.As(err, &ue) && (ue.Kind == upstream.ErrTokenRejected || ue.Kind == upstream.ErrSessionDead) {
-			p.cfg.Pool.MarkRenewDead(uid)
+			p.cfg.Pool.MarkAuthRejected(uid)
 		}
 		writeErr(w, http.StatusBadGateway, "user resource: "+err.Error())
 		return

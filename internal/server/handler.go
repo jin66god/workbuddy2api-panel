@@ -1642,6 +1642,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 						// 健康号会在 3 次 401 后被误禁用（issue #66 形态）。
 						// 静态 Key 无 RT，refresh 必然失败，保持旧的计死语义。
 						if acct.RefreshTokenValue() == "" || refreshFailureIsVerdict(rerr) {
+							// 明确判词 = 凭证已被上游拒绝：立即退出选号（不等 3 次阈值），
+							// 否则死号还会被派单直到阈值到。
+							h.cfg.Pool.MarkAuthRejected(acct.UID)
 							if h.cfg.Pool.NoteSessionDead(acct.UID) {
 								log.Printf("WARN: [server] 账号 %s 连续 %d 次 token 失效 → 禁用（需重新登录）",
 									logfmt.Label(acct.UID, acct.Nickname), pool.SessionDeadThreshold())

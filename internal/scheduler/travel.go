@@ -89,7 +89,7 @@ func (s *Scheduler) runTravel(spread bool) {
 func (s *Scheduler) noteAuthErr(uid string, err error) {
 	var ue *upstream.Error
 	if errors.As(err, &ue) && (ue.Kind == upstream.ErrTokenRejected || ue.Kind == upstream.ErrSessionDead) {
-		s.cfg.Pool.MarkRenewDead(uid)
+		s.cfg.Pool.MarkAuthRejected(uid)
 	}
 }
 
