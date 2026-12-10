@@ -17,6 +17,9 @@ func TestClaimRewardWebEndpoint(t *testing.T) {
 	var gotPath, gotMethod, gotBody string
 	var gotPlatform, gotReferer string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveWebLogin(w, r) {
+			return
+		}
 		gotPath, gotMethod = r.URL.Path, r.Method
 		gotPlatform = r.Header.Get("x-client-platform")
 		gotReferer = r.Header.Get("Referer")
@@ -58,6 +61,9 @@ func TestClaimRewardWebEndpoint(t *testing.T) {
 // 本地应视为"无新增奖励但不报错"（幂等语义）。
 func TestClaimRewardAlreadyClaimed(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveWebLogin(w, r) {
+			return
+		}
 		w.Write([]byte(`{"code":0,"msg":"OK","data":{"already_claimed":true}}`))
 	}))
 	defer srv.Close()
@@ -74,6 +80,9 @@ func TestClaimRewardAlreadyClaimed(t *testing.T) {
 // TestClaimRewardNotCompleted 未达标：上游 400 + task not completed 应作为错误透出。
 func TestClaimRewardNotCompleted(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveWebLogin(w, r) {
+			return
+		}
 		w.WriteHeader(400)
 		json.NewEncoder(w).Encode(map[string]any{"code": 400, "msg": "task not completed"})
 	}))

@@ -255,10 +255,24 @@ func jsonResp(status int, body string) *http.Response {
 }
 
 func testClient(fn rtFunc) *Client {
+	// 网页登录态（成长中心族）在测试里也走同一套流程：这里替 device/auth/code
+	// 与 client-login 兜底，其余请求交给各测试自己的 fn。
+	wrapped := rtFunc(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/v2/plugin/device/auth/code":
+			return jsonResp(200, `{"code":0,"data":{"deviceCode":"testcode1234"}}`), nil
+		case "/console/client-login":
+			resp := jsonResp(200, `{}`)
+			resp.Header.Set("Set-Cookie", "session=test; Path=/")
+			return resp, nil
+		}
+		return fn(r)
+	})
 	return &Client{
-		HTTP:          &http.Client{Transport: fn},
+		HTTP:          &http.Client{Transport: wrapped},
 		ChatBaseCN:    "https://chat.example",
 		BillingBaseCN: "https://billing.example",
+		WebBaseCN:     "https://web.example",
 	}
 }
 

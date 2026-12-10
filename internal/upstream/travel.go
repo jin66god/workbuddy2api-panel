@@ -3,10 +3,8 @@
 package upstream
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 
@@ -43,21 +41,11 @@ type TravelState struct {
 
 // growthJSON 发 growth 域请求并解信封；body 为 nil 时不带请求体。
 // 错误语义与 doJSON 一致：HTTP 非 2xx / 业务 code != 0 → *Error。
+// growthJSON 成长中心族请求：按官网网页形状发（网页域 + session Cookie + 浏览器头）。
+// 官方这些接口只在网页端调用（桌面端点「成长中心」是打开浏览器），用桌面后台服务的
+// Bearer / X-User-Id / X-Domain 去打，渠道对不上。
 func (c *Client) growthJSON(a *auth.Auth, method, path string, body any) (json.RawMessage, error) {
-	var rdr io.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return nil, err
-		}
-		rdr = bytes.NewReader(raw)
-	}
-	req, err := http.NewRequest(method, c.chatBase(a)+path, rdr)
-	if err != nil {
-		return nil, err
-	}
-	c.BillingHeaders(req, a)
-	return c.doJSON(req)
+	return c.webJSON(a, method, path, webPageGrowthCenter, body)
 }
 
 // TravelStatus 查询猫猫旅行状态。
@@ -79,9 +67,11 @@ func (c *Client) TravelDepart(a *auth.Auth, locationID int) error {
 	return err
 }
 
-// TravelClaim 领取到站奖励，返回 reward_credit。
+// TravelClaim 领取到站奖励，返回 reward_credit。网页端和网关都发空对象 {}：
+// 记录由服务端按当前在途旅行决定，不需要 record_id（recordID 仅用于日志/兼容）。
 func (c *Client) TravelClaim(a *auth.Auth, recordID int64) (int64, error) {
-	data, err := c.growthJSON(a, http.MethodPost, travelClaimPath, map[string]any{"record_id": recordID})
+	_ = recordID
+	data, err := c.growthJSON(a, http.MethodPost, travelClaimPath, map[string]any{})
 	if err != nil {
 		return 0, err
 	}
