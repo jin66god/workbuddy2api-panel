@@ -189,6 +189,7 @@ func (p *Pool) applyAccountsLocked(accounts map[string]stateAccount) {
 			tokenUsage:               s.TokenUsage,
 			softStreak:               s.SoftStreak,
 			sessionDeadFails:         s.SessionDeadFails,
+			renewDeadAt:              timeOrZeroPtr(s.RenewDeadAt),
 			consecutiveFails:         s.ConsecutiveFails,
 		}
 		// 到期快照按当前时刻惰性清洗：已过期、零剩余或超出总余额的脏数据不恢复。
@@ -346,6 +347,11 @@ func (p *Pool) stateOverviewLocked() stateFile {
 		// 冷却域（until/cool_kind/reason）：仅未过期才落盘（issue #171 问题一）。
 		// 过期残留会把历史 429 文案写进 state.json 并在重启后复活成「假冷却」；
 		// disabled 号的 reason 是禁用原因（与冷却正交），照常落盘。
+		// 不可续期标记同样只在非零时落盘：重启后仍要显示「这个号救不回来了」。
+		if !e.renewDeadAt.IsZero() {
+			t := e.renewDeadAt
+			s.RenewDeadAt = &t
+		}
 		if e.disabled {
 			s.Reason = e.reason
 		}
@@ -392,4 +398,13 @@ func (p *Pool) stateOverviewLocked() stateFile {
 		sf.Accounts[uid] = s
 	}
 	return sf
+}
+
+// timeOrZeroPtr 解引用可选时间戳：stateAccount 用指针表达「未设置」，entry 用零值
+// 时间表达同一语义（与 BreakerUntil/DegradeUntil 的恢复口径一致）。
+func timeOrZeroPtr(p *time.Time) time.Time {
+	if p == nil {
+		return time.Time{}
+	}
+	return *p
 }
