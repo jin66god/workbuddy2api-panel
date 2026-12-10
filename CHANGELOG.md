@@ -2,61 +2,52 @@
 
 ### 修复
 
-- **重登后仍显示「已失效·需重登」**：热加载/导入换上新凭证走的是 `upsertLocked`，此前只替换
-  credential、不清状态标记，于是重登成功了面板还挂着失效标签（看起来像「重登没用」）。
-  现在按「凭证明细确实变化」判定重新授权，清掉 `auth_rejected` / `renew_dead` /
-  连续失效计数；定时 `SyncToDir` 换的是同一份凭证，不会误清。
-- **人工复活/解冻不会留下失效标记**：`ReviveDisabled` 与 `Revive` 一并清 `auth_rejected` /
+- **重登后仍显示「已失效·需重登」**：热加载 / 导入走的是 `upsertLocked`，此前只替换凭证、
+  不清状态标记，重登成功了面板还挂着失效标签。现在按「凭证明细确实变化」判定重新授权，
+  清掉 `auth_rejected` / `renew_dead` / 连续失效计数；定时 `SyncToDir` 换的是同一份凭证，
+  不会误清。
+- **人工复活 / 解冻不会留下失效标记**：`ReviveDisabled` 与 `Revive` 一并清 `auth_rejected` /
   `renew_dead`，否则解冻后仍被 `unusable()` 拦住、候选里永远选不到。
-- 新增 `TestReauthClearsRejected`：同一凭证 upsert 不清标记、新凭证 upsert 清标记并恢复可选。
+
+### 镜像
+
+- `ghcr.io/jin66god/workbuddy2api:latest`（linux/amd64、linux/arm64），tag `v1.28.18`。
 
 ## v1.28.17（2026-12-10）
 
 ### 修复
 
-- **凭证状态重新定义：把「还能用」和「已经不能用」分开**：此前 `renew_dead` 一个字段
-  承担两种语义，已失效的号会被显示成「不可续期·剩 27 天」。现在按判定依据分三种：
-  `renew_dead`（refresh 返 12153 且 AT 未被上游拒 → 仍可服务、到期即死，仍参与选号）、
-  `auth_rejected`（401 `invalid_token` / `session expired` / `12153` 且本次请求已被拒 →
-  完全不可用，立即退出选号、保留凭证等重登）、`disabled`（人工/11140/连续 3 次
-  session dead → 终态）。两者互斥，标后者时清前者。
+- **凭证状态重新定义：把「还能用」和「已经不能用」分开**。`renew_dead`（refresh 返 12153
+  且 AT 未被上游拒 → 仍可服务、到期即死，仍参与选号）与 `auth_rejected`（401
+  `invalid_token` / `session expired` / `12153` 且本次请求已被拒 → 完全不可用，立即退出
+  选号、保留凭证等重登）严格区分，两者互斥。
 - **死号不再被「本地 AT 未过期」永久豁免**：余额刷新拿到 `token_rejected`、刷新又失败时，
   不再拿本地 `expiresAt` 判定「AT 仍有效」而跳过计死——那一刻 AT 已被上游 401 拒掉。
-  此前这类号留在池里每 5 分钟空刷一次 401，面板还显示健康（issue #14 的 7 天日志里
-  三个号刷了约 1700 次仍从未出池）。
+  此前这类号留在池里每 5 分钟空刷一次 401，面板还显示健康。
 - **任务链与手动查询的 401 立即可见**：猫猫旅行 `buddy-info` / `status`、面板手动单号
-  「查询」、chat 明确判词、balance 401 四处都接线到 `auth_rejected`，不再等 3 次阈值。
+  「查询」、chat 明确判词、balance 401 四处接线到 `auth_rejected`，不再等 3 次阈值。
 - **成长中心族改官网网页形状**：猫猫旅行、成长任务、连登、抽奖、热力图、补签卡、
-  积分补偿不再用桌面后台服务的头（`Bearer` + `X-User-Id` + `X-Domain`）打对话域，
-  改为网页域 + `X-Client-Platform: web` + Chrome UA + `Sec-CH-UA*` / `Sec-Fetch-*` +
-  `Referer` 指向成长中心，只靠 session Cookie 认人。
-- **网页登录态**：`POST {chatBase}/v2/plugin/device/auth/code` 换一次性登录码 →
-  `GET {web}/console/client-login?code=&target=` 种下 `session` Cookie；按「域|uid」
-  隔离、单飞、401 清罐重取一次；取不到时降级为无 Cookie 直发一次，不让整条链直接失败。
+  积分补偿改用网页域 + `X-Client-Platform: web` + Chrome UA + `Sec-CH-UA*` / `Sec-Fetch-*`
+  + `Referer`，只靠 session Cookie 认人，不再用桌面后台服务的 `Bearer` / `X-User-Id` /
+  `X-Domain` 打对话域。
+- **网页登录态失败不再整条链报错**：取不到一次性登录码时降级为无 Cookie 直发一次。
 - **网页域按凭证签发方选**：`domain` 含 `codebuddy.cn` 的老号不再打 `workbuddy.cn`。
 - **旅行领奖改发空对象 `{}`**：网页端按当前在途记录领奖，不吃 `record_id`。
 
-### 面板
-
-- **账号池新增两个状态标签**：「已失效·需重登」（红，凭证被上游拒绝）与
-  「不可续期·剩 N 天」（橙，还能用但到期即死），不再把它们显示成「可用」。
-
-### 其他
+### 新增
 
 - 账号状态新增 `renew_dead` / `renew_dead_at` / `auth_rejected` / `auth_rejected_at` /
   `at_expires_at` / `at_remaining_days`，全部持久化；重登换新凭证、手工复活、refresh
   成功时自动清除。
 - `unusable()` 统一「不可选」判定（`disabled` / `paused` / `auth_rejected`），选号、
-  healthy、模型级视图、冷却表走同一处，避免某条路径漏掉。
+  healthy、模型级视图、冷却表走同一处。
+- 账号池新增两个状态标签：「已失效·需重登」（红）与「不可续期·剩 N 天」（橙）。
 - 新增 `GET /panel/api/identities`：只返回 `uid` 与 `rt_sha8` / `at_sha8` 指纹和实例名，
   用于两台面板 diff 同一个 refresh token 是否被多处共用。
 
-### 测试
+### 镜像
 
-- 新增 `TestAuthRejectedBlocksPick`（不可选但不等同禁用、与 `renew_dead` 互斥、清除后
-  恢复）与 `TestMarkRenewDeadKeepsSelectable`（不可续期仍可选），以及 `renew_dead`
-  生命周期与 state 快照往返用例。
-- `go test ./... -count=1` 全绿。
+- `ghcr.io/jin66god/workbuddy2api:latest`（linux/amd64、linux/arm64），tag `v1.28.17`。
 
 ## v1.28.12（2026-12-07）
 
