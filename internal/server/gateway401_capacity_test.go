@@ -165,8 +165,11 @@ func TestGateway401RealDeadStillDisables(t *testing.T) {
 	if !ok {
 		t.Fatal("账号应仍在池中（禁用不等于删除）")
 	}
-	if !st.Disabled {
-		t.Fatalf("refresh 被明确拒绝时，连续 3 次 401 应禁用账号，实际 disabled=%v", st.Disabled)
+	// v1.28.17 起：明确判词第一次就把号标成 auth_rejected（立即退出选号、需重登），
+	// 不再等 3 次阈值——死号每多跑一次都是白打上游。disabled 是人工终态，
+	// auth_rejected 是凭据失效终态，对运维都表示「必须重登」。
+	if !st.Disabled && !st.AuthRejected {
+		t.Fatalf("refresh 被明确拒绝时应标 auth_rejected（或 disabled），实际 disabled=%v auth_rejected=%v", st.Disabled, st.AuthRejected)
 	}
 }
 
