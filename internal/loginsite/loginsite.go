@@ -57,6 +57,11 @@ const (
 	// SiteWorkBuddy 旧桌面端国际站的兼容别名：与 SiteIntl 是同一个站点，
 	// 老前端/老脚本传 site=workbuddy 时零回归，不再单独暴露第三个选项。
 	SiteWorkBuddy = "workbuddy"
+	// SiteCodeBuddyCN 国内 CodeBuddy 站（codebuddy.cn）：与 cn 同属国内账号体系，
+	// 但设备码端点与登录页都在 www.codebuddy.cn，签出的 token iss/domain 为
+	// codebuddy.cn。实测其 auth/token 也可用 copilot.tencent.com 查询，这里仍用
+	// 站点自身域，避免与 workbuddy 会话治理混在一起。
+	SiteCodeBuddyCN = "codebuddy-cn"
 )
 
 // Realm 取值（池内分域标识，与 auth.Realm() 输出一致）。
@@ -92,6 +97,16 @@ var (
 		Domain:    "www.workbuddy.cn",
 		Version:   ClientVersionWorkBuddyCN,
 	}
+	// 国内 CodeBuddy：platform 只认 CLI（真机 CodeBuddy/2.63.2 形态），
+	// 登录页 https://www.codebuddy.cn/login?platform=CLI&state=…
+	siteCodeBuddyCN = Site{
+		ID: SiteCodeBuddyCN, Realm: RealmCN,
+		API: "https://www.codebuddy.cn", Origin: "https://www.codebuddy.cn",
+		Platform:  "CLI",
+		UserAgent: "CLI/2.63.2 CodeBuddy/2.63.2",
+		Domain:    "www.codebuddy.cn",
+		Version:   "2.63.2",
+	}
 	siteIntl = Site{
 		ID: SiteIntl, Realm: RealmGlobal,
 		API: "https://www.workbuddy.ai", Origin: "https://www.workbuddy.ai",
@@ -108,6 +123,8 @@ func For(id string) Site {
 	switch strings.ToLower(strings.TrimSpace(id)) {
 	case SiteIntl, SiteWorkBuddy:
 		return siteIntl
+	case SiteCodeBuddyCN:
+		return siteCodeBuddyCN
 	}
 	return siteCN
 }
@@ -127,7 +144,7 @@ func ForRealm(realm string) Site {
 // ValidID 报告 id 是否是已知站点标识（含旧别名 workbuddy）。
 func ValidID(id string) bool {
 	switch strings.ToLower(strings.TrimSpace(id)) {
-	case SiteCN, SiteIntl, SiteWorkBuddy:
+	case SiteCN, SiteIntl, SiteWorkBuddy, SiteCodeBuddyCN:
 		return true
 	}
 	return false
