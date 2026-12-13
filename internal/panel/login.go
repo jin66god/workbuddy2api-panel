@@ -361,11 +361,17 @@ func (p *Panel) loginPoll(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "mkdir auth dir: "+err.Error())
 		return
 	}
+	// 上游 auth/token 正常带 domain；万一缺省则回落到站点域名，避免 codebuddy.cn
+	// 登录落盘成空 domain 后被按 realm 误判到 workbuddy 主机。
+	dom := strings.TrimSpace(tok.Domain)
+	if dom == "" {
+		dom = site.Domain
+	}
 	a := &auth.Auth{
 		AccessToken:  tok.AccessToken,
 		RefreshToken: tok.RefreshToken,
 		ExpiresAt:    time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).Unix(),
-		Domain:       tok.Domain,
+		Domain:       dom,
 		UID:          acct.UID,
 		EnterpriseID: acct.EnterpriseID,
 		Nickname:     acct.Nickname,

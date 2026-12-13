@@ -1,3 +1,19 @@
+## v1.28.19（2026-12-13）
+
+### 新增
+
+- **面板添加账号新增「国内（codebuddy.cn）」登录站点**：与国内 workbuddy.cn、国际
+  workbuddy.ai 三个入口并存，单选一行排列，codebuddy.cn 默认选中。
+- 该站点设备授权走 `https://www.codebuddy.cn/v2/plugin/auth/{state,token}` 与
+  `/v2/plugin/login/account`，`platform=CLI`、UA/version `2.63.2`，签出 token 的
+  `iss`/`domain` 为 `www.codebuddy.cn`（与存量 CodeBuddy 号同类）。
+- 登录落盘时 `domain` 缺省回落站点域名，避免 codebuddy.cn 凭证被按 realm 误判到
+  workbuddy 主机。
+
+### 镜像
+
+- `ghcr.io/jin66god/workbuddy2api:latest`（linux/amd64、linux/arm64），tag `v1.28.19`。
+
 ## v1.28.18（2026-12-10）
 
 ### 修复
