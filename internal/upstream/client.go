@@ -2579,6 +2579,9 @@ func (c *Client) CreditPackages(a *auth.Auth) ([]CreditPackage, int64, int64, er
 					PackageCode    string `json:"PackageCode"`
 					SubProductCode string `json:"SubProductCode"`
 					SubProductName string `json:"SubProductName"`
+					// CapacityUnit 计量单位："credits"/"credit"/空 为积分包；"point" 为
+					// 资源点包（如 Buddy AI 体验版 15000 点），属另一套余额，不计入积分余额。
+					CapacityUnit string `json:"CapacityUnit"`
 				} `json:"Accounts"`
 			} `json:"Data"`
 		} `json:"Response"`
@@ -2590,6 +2593,9 @@ func (c *Client) CreditPackages(a *auth.Auth) ([]CreditPackage, int64, int64, er
 	out := make([]CreditPackage, 0, len(packs))
 	var sumRemain, sumSize int64
 	for _, p := range packs {
+		if !isCreditUnit(p.CapacityUnit) {
+			continue
+		}
 		cp := CreditPackage{
 			Name:           p.PackageName,
 			PackageCode:    p.PackageCode,
@@ -2840,6 +2846,7 @@ func (c *Client) UserResourceSnapshot(a *auth.Auth, soon time.Duration) (remain,
 					CycleCapacitySize   int64  `json:"CycleCapacitySize"`
 					CycleCapacityRemain int64  `json:"CycleCapacityRemain"`
 					CycleCapacityUsed   int64  `json:"CycleCapacityUsed"`
+					CapacityUnit        string `json:"CapacityUnit"`
 				} `json:"Accounts"`
 			} `json:"Data"`
 		} `json:"Response"`
@@ -2849,6 +2856,9 @@ func (c *Client) UserResourceSnapshot(a *auth.Auth, soon time.Duration) (remain,
 	}
 	byDate := make(map[string]*ExpiryBucket)
 	for _, acct := range resp.Response.Data.Accounts {
+		if !isCreditUnit(acct.CapacityUnit) {
+			continue
+		}
 		r, _, size := packageRemainUsed(respAccount{
 			CapacityRemain:      acct.CapacityRemain,
 			CapacityUsed:        acct.CapacityUsed,
@@ -2938,6 +2948,14 @@ func (c *Client) notifyCredits(a *auth.Auth, credits int64, err error) {
 		}
 	}()
 	(*fn)(a.UID, credits)
+}
+
+// isCreditUnit 计量单位是否为积分；资源点包（"point"）同列在 Accounts 里，
+// 但属于另一套余额（如 Buddy AI 体验版资源点包），不能计入积分余额与到期桶。
+// 空串视为旧口径积分包（兼容没有该字段的历史响应）。
+func isCreditUnit(unit string) bool {
+	u := strings.ToLower(strings.TrimSpace(unit))
+	return u == "" || u == "credits" || u == "credit"
 }
 
 // respAccount 供 packageRemainUsed 解析的套餐字段（CreditPackages 的逐包结构同构）。

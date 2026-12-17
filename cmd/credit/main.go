@@ -73,12 +73,35 @@ type accountResult struct {
 }
 
 type resourcePackage struct {
-	CapacityRemain      int64 `json:"CapacityRemain"`
-	CapacityUsed        int64 `json:"CapacityUsed"`
-	CapacitySize        int64 `json:"CapacitySize"`
-	CycleCapacityRemain int64 `json:"CycleCapacityRemain"`
-	CycleCapacityUsed   int64 `json:"CycleCapacityUsed"`
-	CycleCapacitySize   int64 `json:"CycleCapacitySize"`
+	CapacityRemain      int64  `json:"CapacityRemain"`
+	CapacityUsed        int64  `json:"CapacityUsed"`
+	CapacitySize        int64  `json:"CapacitySize"`
+	CycleCapacityRemain int64  `json:"CycleCapacityRemain"`
+	CycleCapacityUsed   int64  `json:"CycleCapacityUsed"`
+	CycleCapacitySize   int64  `json:"CycleCapacitySize"`
+	CapacityUnit        string `json:"CapacityUnit"`
+}
+
+// isCreditPackage 是否为积分包：资源点包（"point"，如 Buddy AI 体验版 15000 点）
+// 属另一套余额，不得计入积分合计与包数。空串按旧口径视为积分包。
+func isCreditPackage(a resourcePackage) bool {
+	u := strings.ToLower(strings.TrimSpace(a.CapacityUnit))
+	return u == "" || u == "credits" || u == "credit"
+}
+
+// sumResourcePackages 只累加积分包，返回合计与积分包个数。
+func sumResourcePackages(accounts []resourcePackage) (remain, used, size int64, packs int) {
+	for _, a := range accounts {
+		if !isCreditPackage(a) {
+			continue
+		}
+		r, u, s := packageRemainUsed(a)
+		remain += r
+		used += u
+		size += s
+		packs++
+	}
+	return remain, used, size, packs
 }
 
 // packageRemainUsed 与 billing.go:203-258 一致
@@ -170,13 +193,7 @@ func fetchUserResource(af *authFile) (remain, used, size int64, packs int, err e
 	if env.Code != 0 {
 		return 0, 0, 0, 0, fmt.Errorf("code=%d %s", env.Code, env.Msg)
 	}
-	for _, a := range env.Data.Response.Data.Accounts {
-		r, u, s := packageRemainUsed(a)
-		remain += r
-		used += u
-		size += s
-	}
-	packs = len(env.Data.Response.Data.Accounts)
+	remain, used, size, packs = sumResourcePackages(env.Data.Response.Data.Accounts)
 	if size > 0 {
 		if derived := size - remain; derived > used {
 			used = derived
