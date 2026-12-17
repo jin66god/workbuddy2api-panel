@@ -491,6 +491,17 @@ const (
 	modelsFetchFailCooldown = 5 * time.Minute
 )
 
+// abnormalFinishReason 报告 finish_reason 是否表示流异常终止（不是正常收尾）。
+// abort/aborted 是显式中止；error/network_error 是生成侧的异常终态——落到 default
+// 会被记成 success，必须归 stream_error / interrupted。
+func abnormalFinishReason(s string) bool {
+	switch strings.TrimSpace(strings.ToLower(s)) {
+	case "error", "abort", "aborted", "network_error":
+		return true
+	}
+	return false
+}
+
 // models 返回模型列表：纯动态（缓存 10min），失败/无号返回空列表（无静态兜底——
 // 拉不出目录即意味着上游不可用，假名单只会让客户端选到 11102 的模型）。
 //
@@ -1788,6 +1799,16 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					st.outcome = reqlog.OutcomeStreamError
 					log.Printf("WARN: [server] stream acct=%s model=%s: 上游在 200 之后中断（客户端未断开）: %v",
 						logfmt.Label(acct.UID, acct.Nickname), bareModel, sErr)
+				}
+			case abnormalFinishReason(stats.FinishReason()):
+				// 流以异常终态结束（abort/aborted/error/network_error）：既不是正常收尾
+				// 也不是 error 帧。保留已发出的 200 与 SSE 字节不动，只归类记账——
+				// 落到 default 会被记成 success，失败在面板上永远是 0。
+				st.finishReason = stats.FinishReason()
+				if r.Context().Err() != nil {
+					st.outcome = reqlog.OutcomeInterrupted
+				} else {
+					st.outcome = reqlog.OutcomeStreamError
 				}
 			case stats.ToolCalls() > 0 && !hasUsage && usageRequested(body):
 				// 工具调用分片发完就结束、末帧 usage 始终没到：客户端拿着半截
