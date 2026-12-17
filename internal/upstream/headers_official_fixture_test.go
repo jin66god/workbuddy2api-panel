@@ -153,7 +153,7 @@ func TestRefreshHeadersMatchOfficialFixture(t *testing.T) {
 	if len(missing) > 0 {
 		t.Errorf("缺少真机必带的头：%v", missing)
 	}
-	if v := req.Header.Get("User-Agent"); v != "workbuddy-ai/5.12.3 workbuddy-ai/5.12.3 CLI/2.181.0" {
+	if v := req.Header.Get("User-Agent"); v != "workbuddy-ai/5.12.5 workbuddy-ai/5.12.5 CLI/2.181.0" {
 		t.Errorf("refresh UA=%q want RPC 形态（首段即 slug）", v)
 	}
 	if v := req.Header.Get("X-Product"); v != "SaaS" {

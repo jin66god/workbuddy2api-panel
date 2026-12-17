@@ -1056,7 +1056,7 @@ type Client struct {
 	UserAgent string
 
 	// ClientVersion WorkBuddy 客户端版本段（出站 UA 的 `WorkBuddy/<ver>` + X-IDE-Version）。
-	// 空 = 内置默认（CN / global 均 5.12.3）。
+	// 空 = 内置默认（CN 5.13.1 / global 5.12.5）。
 	ClientVersion string
 
 	// CliVersion 出站 UA 中 `CLI/<ver>` 段版本。空 = 按域取内置默认（CN / global 均 2.181.0）。
@@ -2395,6 +2395,9 @@ func (c *Client) fetchV3ConfigModelMap(a *auth.Auth, ua string) (map[string]Mode
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json, text/plain, */*")
+	// X-Requested-With：真机（CN 5.13.1 / GL 5.12.5）动态抓包 /v3/config 带
+	// `X-Requested-With: XMLHttpRequest`。
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
 	// AccessToken 加锁快照（同 fetchEnterpriseModels）。
 	req.Header.Set("Authorization", "Bearer "+a.AccessTokenValue())
 	if a != nil && a.UID != "" {
@@ -2409,7 +2412,7 @@ func (c *Client) fetchV3ConfigModelMap(a *auth.Auth, ua string) (map[string]Mode
 	// X-Client-*：/v3/config 真机 3/3 条都带（含 CLI 两段式 UA 那条），说明注入挂在
 	// 客户端共享 HTTP 层而非某个 RPC 模块上（按 realm 隔离）。
 	c.injectClientIdentityHeaders(req, a)
-	// X-CodeBuddy-Request / X-Requested-With 都不发：真机 /v3/config 没有这两个头。
+	// X-CodeBuddy-Request 不发；X-Requested-With 按真机形态发送（见上）。
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, err

@@ -40,7 +40,7 @@ func TestReportDesktopEventFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("report desktop: %v", err)
 	}
-	if wantUA := "WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0"; gotUA != wantUA {
+	if wantUA := "WorkBuddy/5.13.1 WorkBuddy/5.13.1 CLI/2.185.0"; gotUA != wantUA {
 		t.Errorf("UA=%q want %q", gotUA, wantUA)
 	}
 	if len(got) != 1 {
@@ -102,7 +102,7 @@ func TestSetAppearanceTheme(t *testing.T) {
 		if r.URL.Path != "/v2/user-asset/appearance/set" {
 			t.Errorf("path=%s want /v2/user-asset/appearance/set", r.URL.Path)
 		}
-		if wantUA := "WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0"; r.Header.Get("User-Agent") != wantUA {
+		if wantUA := "WorkBuddy/5.13.1 WorkBuddy/5.13.1 CLI/2.185.0"; r.Header.Get("User-Agent") != wantUA {
 			t.Errorf("UA=%q want %q", r.Header.Get("User-Agent"), wantUA)
 		}
 		raw, _ := io.ReadAll(r.Body)
@@ -153,14 +153,14 @@ func TestDesktopTripleByRealm(t *testing.T) {
 	global := &auth.Auth{UID: "u-gl", Domain: "www.workbuddy.ai"}
 
 	ver, commit, release := desktopTriple(cn)
-	if ver != "5.12.3" || commit != "ecf7b820832c1ea9d8139651012fe64f67514636" || release != int64(1796233767233) {
-		t.Fatalf("CN triple = %s/%s/%d，与 5.12.3 分发包不符", ver, commit, release)
+	if ver != "5.13.1" || commit != "61cd03a9f38abd03b26b467a1606cd7ee9ebdf1b" || release != int64(1796898248490) {
+		t.Fatalf("CN triple = %s/%s/%d，与 5.13.1 分发包不符", ver, commit, release)
 	}
 	fp := desktopFingerprint(cn)
 	if fp["ideVersion"] != ver || fp["extVersion"] != ver || fp["commit"] != commit || fp["releaseDate"] != release {
 		t.Fatalf("CN 指纹与三元组不一致: %#v", fp)
 	}
-	if ua := c.desktopUAFor(cn); ua != "WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0" {
+	if ua := c.desktopUAFor(cn); ua != "WorkBuddy/5.13.1 WorkBuddy/5.13.1 CLI/2.185.0" {
 		t.Fatalf("CN desktop UA=%q", ua)
 	}
 	if got := desktopVersionFor(cn); got != ver {
@@ -168,10 +168,10 @@ func TestDesktopTripleByRealm(t *testing.T) {
 	}
 
 	gver, gcommit, grelease := desktopTriple(global)
-	if gver != "5.12.3" || gcommit != "0c00400aa0ad242b3dee2db21d6260361b230804" || grelease != int64(1796361597057) {
-		t.Fatalf("global triple = %s/%s/%d，与 5.12.3 分发包不符", gver, gcommit, grelease)
+	if gver != "5.12.5" || gcommit != "fa32a818e8923b79bf4e17240ef9391f9ed128cb" || grelease != int64(1797266420316) {
+		t.Fatalf("global triple = %s/%s/%d，与 5.12.5 分发包不符", gver, gcommit, grelease)
 	}
-	if ua := c.desktopUAFor(global); ua != "workbuddy-ai/5.12.3 workbuddy-ai/5.12.3 CLI/2.181.0" {
+	if ua := c.desktopUAFor(global); ua != "workbuddy-ai/5.12.5 workbuddy-ai/5.12.5 CLI/2.181.0" {
 		t.Fatalf("global desktop UA=%q", ua)
 	}
 }

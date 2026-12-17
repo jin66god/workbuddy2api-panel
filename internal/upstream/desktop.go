@@ -1,4 +1,4 @@
-// desktop.go 桌面客户端（WorkBuddy Desktop，CN/global 5.12.3）行为指纹上报。
+// desktop.go 桌面客户端（WorkBuddy Desktop，CN 5.13.1 / global 5.12.5）行为指纹上报。
 //
 // 来源：2026-09-12 Sunny 抓包实测（data/desktop-task-protocol.md），版本三元组与
 // UA 段随后续分发包更新（见本文件顶部常量）。桌面端点亮
@@ -6,7 +6,8 @@
 // **不同的客户端指纹**：
 //
 //	POST https://copilot.tencent.com/v2/report        ← chatBase（CLI 上报走 billingBase）
-//	User-Agent: WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0   ← 版本随分发包，按 realm 取
+//	CN   UA: WorkBuddy/5.13.1 WorkBuddy/5.13.1 CLI/2.185.0
+//	GL   UA: workbuddy-ai/5.12.5 workbuddy-ai/5.12.5 CLI/2.181.0   ← 版本随分发包，按 realm 取
 //	X-Domain: copilot.tencent.com, X-Product: SaaS, X-User-Id: <uid>
 //	Body: [ {...event...} ]                           ← 数组
 //
@@ -44,8 +45,8 @@ const (
 	// 桌面端 /v2/report 上报的版本三元组（ideVersion / commit / releaseDate）。
 	// commit 与 releaseDate 是打包期常量、无法从版本号推导，必须按分发包逐字取：
 	//
-	//	CN 5.12.3    commit ecf7b820… releaseDate 1796233767233（cli/product.json，date 2026-12-02T17:49:27.233Z）
-	//	global 5.12.3 commit 0c00400a… releaseDate 1796361597057（cli/product.json，date 2026-12-04T05:19:57.057Z）
+	//	CN 5.13.1    commit 61cd03a9… releaseDate 1796898248490
+	//	global 5.12.5 commit fa32a818… releaseDate 1797266420316
 	//
 	// 恒用单一三元组会给另一域的账号盖上不属于其分发包的包指纹（版本号与安装清单
 	// 自相矛盾），是最容易被设备侧写识破的一处。
@@ -53,15 +54,15 @@ const (
 	// 注：CN 新值取自客户端安装包 cli/product.json（genieVersion 5.12.3、
 	// commit ecf7b820…、date 2026-12-02T17:49:27.233Z），与「关于」页版本一致；
 	// 未抓 5.12.3 真机 /v2/report，releaseDate 历史上与真机事件值相差约 5 秒。
-	desktopVersionCN     = "5.12.3"
-	desktopCommitCN      = "ecf7b820832c1ea9d8139651012fe64f67514636"
-	desktopReleaseDateCN = int64(1796233767233)
+	desktopVersionCN     = "5.13.1"
+	desktopCommitCN      = "61cd03a9f38abd03b26b467a1606cd7ee9ebdf1b"
+	desktopReleaseDateCN = int64(1796898248490)
 	// global 三元组 2026-12-07 取自国际版 5.12.3 安装包 cli/product.json（genieVersion
 	// 5.12.3、commit 0c00400a…、date 2026-12-04T05:19:57.057Z）。旧值 5.11.7（525fde10… /
 	// 1795618165629）来自 2026-12-02 真机抓包，已过期。
-	desktopVersionGlobal     = "5.12.3"
-	desktopCommitGlobal      = "0c00400aa0ad242b3dee2db21d6260361b230804"
-	desktopReleaseDateGlobal = int64(1796361597057)
+	desktopVersionGlobal     = "5.12.5"
+	desktopCommitGlobal      = "fa32a818e8923b79bf4e17240ef9391f9ed128cb"
+	desktopReleaseDateGlobal = int64(1797266420316)
 )
 
 // desktopTriple 按 realm 返回桌面端上报版本三元组（CN 默认，nil 账号按 CN）。
@@ -74,8 +75,8 @@ func desktopTriple(a *auth.Auth) (ver, commit string, releaseDate int64) {
 
 // desktopUAFor 桌面端出站 UA：两段品牌一致，版本段与 CLI 段都随分发包走。
 //
-//	CN 5.12.3    → `WorkBuddy/5.12.3 WorkBuddy/5.12.3 CLI/2.181.0`
-//	global 5.12.3 → `workbuddy-ai/5.12.3 workbuddy-ai/5.12.3 CLI/2.181.0`
+//	CN 5.13.1    → `WorkBuddy/5.13.1 WorkBuddy/5.13.1 CLI/2.185.0`
+//	global 5.12.5 → `workbuddy-ai/5.12.5 workbuddy-ai/5.12.5 CLI/2.181.0`
 func (c *Client) desktopUAFor(a *auth.Auth) string {
 	ver, _, _ := desktopTriple(a)
 	brand := "WorkBuddy"

@@ -22,27 +22,23 @@ import (
 
 const (
 	// defaultClientVersionCN 出站 WorkBuddy 客户端版本段（UA 的 `WorkBuddy/<ver>` 与
-	// 白名单头组的 X-IDE-Version）。对齐 CN 官方桌面端 5.12.3（2026-12-07 用户客户端
-	// 「关于」页与 D:\Program Files\WorkBuddy\versions\5.12.3\resources\app.asar.unpacked\
-	// cli\product.json 的 genieVersion 一致）。
+	// 白名单头组的 X-IDE-Version）。对齐 CN 官方桌面端 5.13.1（内置 CLI 2.185.0）。
 	// config upstream.client_version 可覆盖（空 = 内置默认，CN/global 共用覆盖值）。
-	defaultClientVersionCN = "5.12.3"
+	defaultClientVersionCN = "5.13.1"
 	// defaultGlobalClientVersion 国际版官方客户端版本。两版发版节奏不同，共用一个值
 	// 会让国际版号的 UA 对不上当前分发包。
-	// 5.12.3 取值证据（2026-12-07 国际版安装包 cli/product.json：genieVersion 5.12.3、
-	// productName `WorkBuddy AI`；内置 CLI 见 cli/package.json 2.181.0）。旧值 5.11.7
-	// 来自 2026-12-02 抓包，已过期。
-	defaultGlobalClientVersion = "5.12.3"
+	// 5.12.5 取值证据（国际版安装包 cli/product.json：genieVersion 5.12.5、内置 CLI
+	// 仍为 2.181.0）。
+	defaultGlobalClientVersion = "5.12.5"
 	// defaultClientVersion CN 口径别名：无账号上下文的调用与既有测试按 CN 取值，
 	// 避免为了一个 realm 维度改动二十多处调用点。
 	defaultClientVersion = defaultClientVersionCN
 
 	// defaultCliVersionCN / defaultCliVersionGlobal 出站 UA 中 `CLI/<ver>` 段版本 =
-	// 各分发包内置的 @genie/agent-cli，**随包走、不是一个全局值**。国内与国际 5.12.3
-	// 分发包都内置 2.181.0（2026-12-07 读两个客户端 cli/package.json：name=@genie/agent-cli、
-	// version=2.181.0）。
+	// 各分发包内置的 @genie/agent-cli，**随包走、不是一个全局值**：CN 5.13.1 带 2.185.0，
+	// GL 5.12.5 带 2.181.0。
 	// config upstream.cli_version 可覆盖（空 = 按 realm 取内置默认）。
-	defaultCliVersionCN     = "2.181.0"
+	defaultCliVersionCN     = "2.185.0"
 	defaultCliVersionGlobal = "2.181.0"
 	// defaultCliVersion CN 口径别名（兼容既有调用与测试）。
 	defaultCliVersion = defaultCliVersionCN
@@ -114,7 +110,7 @@ func (c *Client) clientVersion() string {
 }
 
 // clientVersionFor 按账号 realm 返回生效的客户端版本：显式配置优先，否则
-// global 与 CN 都按 5.12.3（两版这次同步发版，仍按 realm 各取各的常量）。
+// global 按 5.12.5、CN 按 5.13.1（按 realm 各取各的常量）。
 func (c *Client) clientVersionFor(a *auth.Auth) string {
 	if c != nil && c.ClientVersion != "" {
 		return c.ClientVersion
@@ -135,7 +131,7 @@ func (c *Client) cliVersion() string {
 }
 
 // cliVersionFor 按账号 realm 返回生效的 CLI 版本：显式配置优先，否则 global 用
-// 2.181.0、CN 用 2.181.0（CLI 版本随分发包走；两个分发包当前内置同版）。
+// 2.181.0、CN 用 2.185.0（CLI 版本随分发包走）。
 func (c *Client) cliVersionFor(a *auth.Auth) string {
 	if c != nil && c.CliVersion != "" {
 		return c.CliVersion
@@ -230,15 +226,38 @@ func (c *Client) rpcUAFor(a *auth.Auth) string {
 	return brand + "/" + ver + " " + brand + "/" + ver + " CLI/" + c.cliVersionFor(a)
 }
 
-// v3ProbeUA /v3/config 目录探测的 UA：真机形态（两段、单品牌）。
-//
-// 2026-12-07 用真实国内账号实测（同一 token，仅改 UA）：真机形态返回 69 个模型，
-// 而旧的 IDE 串 `CodeBuddyIDE/4.12.0 CodeBuddy/4.12.0` 只返回 28 个（少 deepseek-r1 /
-// GLM-4.6 / GLM-5.0-Turbo / Kimi-K2.5 等 43 个），三段式与两段式结果一致。
-// 旧结论「IDE UA 才能拿到完整能力」在 5.11.3 上已不成立，且该串在 WorkBuddy 分发包里
-// 根本不存在——既是自造指纹，又少给模型。
+// v3ProbeUA /v3/config 目录探测的 UA：RPC 三段式（真机 CN 5.13.1 / GL 5.12.5 形态）。
 func (c *Client) v3ProbeUA(a *auth.Auth) string {
-	return "WorkBuddy/" + c.clientVersionFor(a) + " CLI/" + c.cliVersionFor(a)
+	ver := c.clientVersionFor(a)
+	brand := uaBrandFor(a)
+	return brand + "/" + ver + " " + brand + "/" + ver + " CLI/" + c.cliVersionFor(a)
+}
+
+// isCheckinPath 签到族两条路径（只有这两条在客户端里换浏览器 Electron UA）。
+func isCheckinPath(p string) bool {
+	return strings.HasSuffix(p, "/billing/meter/daily-checkin") ||
+		strings.HasSuffix(p, "/billing/meter/checkin-activity-status")
+}
+
+// checkinUA 签到族的出站 UA；空串表示沿用 billingUA。
+//
+// 5.12.0 起客户端只给这两条路径换 UA：resolveCheckinClientUserAgent 取的
+// 是 Electron 的 app.userAgentFallback 全串（浏览器形态 + WorkBuddy/<ver> +
+// Chrome/Electron），其余 billing 调用仍是 axios 实例。真机抓包：
+//
+//	CN 5.13.1: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) WorkBuddy/5.13.1 Chrome/138.0.7204.251 Electron/37.10.3 Safari/537.36
+//	GL 5.12.5: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) WorkBuddyAI/5.12.5 workbuddy-ai/5.12.5 Chrome/138.0.7204.251 Electron/37.10.3 Safari/537.36
+func (c *Client) checkinUA(a *auth.Auth) string {
+	if c == nil || c.attributionClientName() == "SaaS" {
+		return ""
+	}
+	ver := c.clientVersionFor(a)
+	const suffix = " Chrome/138.0.7204.251 Electron/37.10.3 Safari/537.36"
+	const head = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+	if c.globalOn(a) {
+		return head + "WorkBuddyAI/" + ver + " workbuddy-ai/" + ver + suffix
+	}
+	return head + "WorkBuddy/" + ver + suffix
 }
 
 // defaultWorkBuddyUA 返回 CN 形态的默认 UA（默认账号形态即 CN，零回归兼容既有调用/测试）。
@@ -744,6 +763,8 @@ func (c *Client) BillingHeaders(req *http.Request, a *auth.Auth) {
 	req.Header.Set("X-Request-ID", session.NewMessageID())
 	if c != nil && c.UserAgent != "" {
 		req.Header.Set("User-Agent", c.UserAgent)
+	} else if ua := c.checkinUA(a); ua != "" && isCheckinPath(req.URL.Path) {
+		req.Header.Set("User-Agent", ua)
 	} else if ua := c.billingUA(a); ua != "" {
 		req.Header.Set("User-Agent", ua)
 	}

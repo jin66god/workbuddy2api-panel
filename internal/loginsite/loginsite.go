@@ -30,7 +30,7 @@ import (
 )
 
 // ClientVersion 官方 CodeBuddy CLI 版本（仅作未复核站点的 UA/version 兜底）。
-// 对齐 2026-12-07 两个 5.12.3 分发包内置的 @genie/agent-cli@2.181.0。只作用于登录链路；
+// 两个分发包内置 CLI 2.181.0/2.185.0；此处保留 CLI 兜底版本 2.181.0。只作用于登录链路；
 // chat 侧 UA 另按账号身份分档（见 upstream/headers.go），两者不同源、不要合并。
 const ClientVersion = "2.181.0"
 
@@ -42,11 +42,11 @@ const ClientUA = "CLI/" + ClientVersion + " CodeBuddy/" + ClientVersion
 //
 // 2026-10-30 拆包：cli/product.json genieVersion / package.json version
 // + resources/install-manifest.json appVersion 三处一致；内置 CLI 段随包走。
-// 国内与国际 2026-12-07 均按 5.12.3 分发包更新（cli/package.json 2.181.0）。
+// 国内 5.13.1（内置 CLI 2.185.0）与国际 5.12.5（内置 CLI 2.181.0）。
 const (
-	ClientVersionWorkBuddyCN  = "5.12.3"
-	ClientVersionWorkBuddyGL  = "5.12.3"
-	ClientVersionBuiltinCLICN = "2.181.0"
+	ClientVersionWorkBuddyCN  = "5.13.1"
+	ClientVersionWorkBuddyGL  = "5.12.5"
+	ClientVersionBuiltinCLICN = "2.185.0"
 	ClientVersionBuiltinCLIGL = "2.181.0"
 )
 
@@ -314,7 +314,7 @@ func CodeFatal(code int) bool {
 
 // DecorateAuthURL 按真机实测补齐授权链接参数：
 //
-//	version=<site.Version>      官方写自己的包版本（CN 5.12.3 / GL 5.12.3，与 UA 同源）；
+//	version=<site.Version>      官方写自己的包版本（CN 5.13.1 / GL 5.12.5，与 UA 同源）；
 //	                            CN 授权页会把它转给 console/auth/risk-context
 //	loginSessionId=<id>         官方客户端本地生成的登录会话标识；只对 platform=workbuddy
 //	                            （CN）追加，授权页读它并原样带进 signin-callback
@@ -322,7 +322,7 @@ func CodeFatal(code int) bool {
 //
 // 2026-11-14 两侧真机链接原文（脱敏）：
 //
-//	CN : /login?platform=workbuddy&state=…&version=5.12.3&loginSessionId=<uuid>
+//	CN : /login?platform=workbuddy&state=…&version=5.13.1&loginSessionId=<uuid>
 //	          &traceparent=00-…&login_owner_id=<uuid>&ww_device_nonce=<nonce>
 //	GL : /login/?platform=workbuddy-ai&state=…&version=<GL 包版本>
 //
