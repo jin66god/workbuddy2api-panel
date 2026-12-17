@@ -916,7 +916,30 @@ func TestChatModelForbiddenByAccountTypeReturns400(t *testing.T) {
 }
 
 func TestModelsEndpoint(t *testing.T) {
-	h := NewHandler(Config{Pool: testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at", ExpiresAt: 9999999999}), Upstream: upstream.New()})
+	// 模型目录是动态拉取的：用桩上游固定返回 6 个模型（含 glm-5.2），不依赖真实网络。
+	// 全局动态缓存先清零，避免其它用例的缓存/失败时间窗影响本用例；结束后恢复原值。
+	dynamicModelsCache.Lock()
+	savedIDs, savedFetched, savedLF := dynamicModelsCache.ids, dynamicModelsCache.fetched, dynamicModelsCache.lastFail
+	dynamicModelsCache.ids = nil
+	dynamicModelsCache.fetched = time.Time{}
+	dynamicModelsCache.lastFail = time.Time{}
+	dynamicModelsCache.Unlock()
+	t.Cleanup(func() {
+		dynamicModelsCache.Lock()
+		dynamicModelsCache.ids, dynamicModelsCache.fetched, dynamicModelsCache.lastFail = savedIDs, savedFetched, savedLF
+		dynamicModelsCache.Unlock()
+	})
+	up := newFakeUpstream(t, func(string) (int, string, bool) {
+		return 200, `{"code":0,"data":{"models":[` +
+			`{"id":"glm-5.2","maxInputTokens":131072,"maxOutputTokens":8192},` +
+			`{"id":"glm-5.1","maxInputTokens":131072,"maxOutputTokens":8192},` +
+			`{"id":"m-3","maxInputTokens":131072,"maxOutputTokens":8192},` +
+			`{"id":"m-4","maxInputTokens":131072,"maxOutputTokens":8192},` +
+			`{"id":"m-5","maxInputTokens":131072,"maxOutputTokens":8192},` +
+			`{"id":"m-6","maxInputTokens":131072,"maxOutputTokens":8192}` +
+			`],"agents":[{"name":"cli","models":["glm-5.2","glm-5.1","m-3","m-4","m-5","m-6"]}]}}`, false
+	})
+	h := NewHandler(Config{Pool: testPoolWith(&auth.Auth{UID: "u1", AccessToken: "at", ExpiresAt: 9999999999}), Upstream: up})
 	req := httptest.NewRequest("GET", "/v1/models", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
