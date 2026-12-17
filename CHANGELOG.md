@@ -1,3 +1,39 @@
+## v1.28.20（2026-12-17）
+
+### 修复
+
+- **积分余额不再把资源点包算进积分池**：余额快照与逐包明细按 `CapacityUnit` 只统计积分包
+  （`credits` / `credit` / 空），资源点包（`point`，如 Buddy AI 体验版 15000 点）不再计入
+  积分余额、到期桶与包数；`cmd/credit` 同步过滤。
+- **流式异常终态记失败**：流以 `finish_reason=abort/aborted/error/network_error` 收尾时
+  日志归 `stream_error`（客户端已断开则 `interrupted`），并保留 `finish_reason` 字段；HTTP 200
+  与已透传 SSE 不变。
+- **裸 HTTP 500 不再罚号**：响应体无业务码的 500 只换号不记失败；带业务码的 500 仍按服务端
+  故障计罚。401 错误文案带上 `WWW-Authenticate` 摘要，便于区分网关拦截与凭证失效。
+- **Responses usage 的 null 不再伪造 0**：`cached_tokens` / `reasoning_tokens` / 顶层计数为
+  null、缺失、负数或非数字时按「未观测」处理，不补 0；`output_tokens_details.reasoning_tokens`
+  保留规范缺省 0。
+- **出站请求体清理**：聊天请求剔除 `store` / `prompt_cache_retention` 两个服务端不认的提示字段。
+- **面板主题可回到「跟随系统」**：主题按钮改为 跟随系统→浅色→深色→跟随系统，系统深浅色切换
+  改经 `MediaQueryList` 监听。
+- **配置页时长校验接受裸 `"0"`**：`time.ParseDuration` 合法值 `0` 不再被标红拦保存。
+
+### 新增
+
+- **本机页面跨域读取（仅本地来源）**：`localhost/127.0.0.1/::1` 与（启用 API Key 后的）
+  `null` / `file://` / `app://` 来源可带 CORS 头；`/panel/` 不回跨域头，预检 `204`，
+  Allow-Headers 含 `Anthropic-Version`、`Anthropic-Beta`、`anthropic-dangerous-direct-browser-access`。
+- **`/v1/models` 支持 Anthropic `models.list` 形状**：带 `anthropic-version` 头或 `?beta` 时返回
+  `type/id/display_name/created_at` + `has_more/first_id/last_id`；其余请求仍是 OpenAI `object:list`。
+- **出站指纹跟版**：CN 5.13.1 / 内置 CLI 2.185.0，GL 5.12.5 / CLI 2.181.0；`/v3/config`
+  两域改 RPC 三段 UA 并带 `X-Requested-With: XMLHttpRequest`；签到族
+  （`daily-checkin` / `checkin-activity-status`）改 Electron 全串 UA（CN `WorkBuddy/<ver>`，
+  GL `WorkBuddyAI/<ver> workbuddy-ai/<ver>`）；`/v2/report` 三元组（commit/releaseDate）两域同步新包。
+
+### 镜像
+
+- `ghcr.io/jin66god/workbuddy2api:latest`（linux/amd64、linux/arm64），tag `v1.28.20`。
+
 ## v1.28.19（2026-12-13）
 
 ### 新增
