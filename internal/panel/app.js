@@ -22,7 +22,8 @@ let reqRangeState = null; // 请求记录的时间范围（用量页的见 trang
 const $ = id => document.getElementById(id);
 
 /* ── 主题 ─────────────────────────────────────────────────────────── */
-/* 两态翻转（浅/深），首次访问跟随系统偏好；点击总是切换可见外观，符合直觉。 */
+/* 三态：跟随系统 → 浅色 → 深色 → 跟随系统（页面按钮的 title 同步显示当前态）。
+   每次点击都切换可见外观；「跟随系统」是唯一会被存成 auto（删键）的态。 */
 function effTheme() {
   return theme === 'auto' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : theme;
 }
@@ -32,12 +33,21 @@ function applyTheme() {
   $('icoTheme').innerHTML = eff === 'light'
     ? '<circle cx="8" cy="8" r="3"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.2 3.2l1.4 1.4M11.4 11.4l1.4 1.4M12.8 3.2l-1.4 1.4M4.6 11.4l-1.4 1.4"/>'
     : '<path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8z"/>';
-  $('btnTheme').title = eff === 'light' ? '切换到深色' : '切换到浅色';
+  const label = theme === 'auto' ? '跟随系统（当前：' + (eff === 'light' ? '浅色' : '深色') + '）'
+    : (theme === 'light' ? '浅色' : '深色');
+  $('btnTheme').title = '当前：' + label + '，点击切换';
+  $('btnTheme').setAttribute('aria-label', '切换主题（当前：' + label + '）');
 }
-addEventListener('change', applyTheme);
+/* 系统深浅色变化只在 MediaQueryList 上派发，window 的 change 事件收不到（原来那行是残留）。 */
+const mqTheme = matchMedia('(prefers-color-scheme: dark)');
+if (mqTheme.addEventListener) mqTheme.addEventListener('change', () => { if (theme === 'auto') applyTheme(); });
 $('btnTheme').onclick = () => {
-  theme = effTheme() === 'light' ? 'dark' : 'light';
-  localStorage.setItem(LS_THEME, theme);
+  theme = theme === 'auto' ? (effTheme() === 'light' ? 'dark' : 'light')
+    : (theme === 'light' ? 'dark' : 'auto');
+  try {
+    if (theme === 'auto') localStorage.removeItem(LS_THEME);
+    else localStorage.setItem(LS_THEME, theme);
+  } catch (e) { /* 隐私模式：退回跟随系统 */ }
   applyTheme();
 };
 applyTheme();

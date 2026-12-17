@@ -1852,3 +1852,90 @@ func TestCompensationErrorCompactAndReloadAfterLogin(t *testing.T) {
 		t.Error("登录成功后必须同时重查补偿，否则旧错误一直留在卡片里")
 	}
 }
+
+// TestAppJSThemeThreeState 主题按钮三态（跟随系统 → 浅色 → 深色 → 跟随系统）：
+// 每次点击都翻可见外观；回到「跟随系统」必须删键（不是写 auto）；系统深浅色切换要经
+// MediaQueryList 的 change 才生效（window 的 change 收不到，原来那行是残留）。
+func TestAppJSThemeThreeState(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; theme test skipped")
+	}
+	script := `const fs = require('fs'), vm = require('vm');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const s = src.indexOf('/* ── 主题'), e = src.indexOf('/* ── 请求');
+if (s < 0 || e < 0) throw new Error('theme block not found');
+const slice = src.slice(s, e);
+function mk(store, sysLight) {
+  const els = {
+    icoTheme: { innerHTML: '' },
+    btnTheme: { title: '', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } },
+  };
+  const ctx = {
+    localStorage: {
+      getItem: k => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+      setItem: (k, v) => { store[k] = String(v); },
+      removeItem: k => { delete store[k]; },
+    },
+    document: { documentElement: { dataset: {} } },
+    $: id => els[id],
+    matchMedia: q => ({ matches: q.indexOf('light') >= 0 ? sysLight : !sysLight, addEventListener: (t, cb) => { if (t === 'change') ctx.mqCb = cb; } }),
+    mqCb: null,
+  };
+  vm.createContext(ctx);
+  vm.runInContext("'use strict';const LS_THEME = 'wb2api.theme';let theme = localStorage.getItem(LS_THEME) || 'auto';" + slice +
+    "\nthis.themeNow=()=>theme;", ctx);
+  return { ctx, els, store };
+}
+const out = {};
+// A) 系统浅色 + 无偏好：首屏浅色；点一下 → 深色（存键）；再点 → 跟随系统（删键）
+const a = mk({}, true);
+out.a0 = a.ctx.document.documentElement.dataset.theme;
+out.a0title = a.els.btnTheme.title;
+a.els.btnTheme.onclick();
+out.a1 = a.ctx.document.documentElement.dataset.theme;
+out.a1theme = a.ctx.themeNow();
+out.a1store = a.store['wb2api.theme'] || '';
+a.els.btnTheme.onclick();
+out.a2 = a.ctx.document.documentElement.dataset.theme;
+out.a2theme = a.ctx.themeNow();
+out.a2key = !('wb2api.theme' in a.store);
+// B) 系统深色：auto(深) → 浅(显式) → 深(显式) → auto(深，删键)
+const b = mk({}, false);
+out.b0 = b.ctx.document.documentElement.dataset.theme;
+b.els.btnTheme.onclick(); out.b1 = b.ctx.themeNow() + '/' + b.ctx.document.documentElement.dataset.theme;
+b.els.btnTheme.onclick(); out.b2 = b.ctx.themeNow() + '/' + b.ctx.document.documentElement.dataset.theme;
+b.els.btnTheme.onclick(); out.b3 = b.ctx.themeNow() + '/' + b.ctx.document.documentElement.dataset.theme + '/' + !('wb2api.theme' in b.store);
+out.b3title = b.els.btnTheme.title;
+// C) auto 下经 MediaQueryList 监听跟随；显式锁定后不跟（回调存在但不动主题）
+const d = mk({}, false);
+d.els.btnTheme.onclick(); // → 显式浅色
+if (d.ctx.mqCb) d.ctx.mqCb();
+out.dLocked = d.ctx.themeNow() + '/' + d.ctx.document.documentElement.dataset.theme;
+process.stdout.write(JSON.stringify(out));`
+	tf, err := os.CreateTemp(t.TempDir(), "theme-*.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tf.WriteString(script); err != nil {
+		t.Fatal(err)
+	}
+	tf.Close()
+	out, err := exec.Command(node, tf.Name(), "app.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("theme node test failed: %v\n%s", err, out)
+	}
+	got := strings.TrimSpace(string(out))
+	for _, want := range []string{
+		`"a0":"light"`, `跟随系统（当前：浅色）`,
+		`"a1":"dark"`, `"a1theme":"dark"`, `"a1store":"dark"`,
+		`"a2":"light"`, `"a2theme":"auto"`, `"a2key":true`,
+		`"b0":"dark"`, `"b1":"light/light"`, `"b2":"dark/dark"`, `"b3":"auto/dark/true"`,
+		`当前：跟随系统（当前：深色）`,
+		`"dLocked":"light/light"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("theme 输出缺少 %q: %s", want, got)
+		}
+	}
+}
