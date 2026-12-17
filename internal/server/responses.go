@@ -1712,53 +1712,119 @@ func (e *responsesEmitter) textOf() string {
 // usagesObject 把 chat usage 映射成 Responses usage。
 // chat：prompt_tokens / completion_tokens / prompt_tokens_details.cached_tokens /
 // completion_tokens_details.reasoning_tokens；Responses 用 input_tokens/output_tokens。
+//
+// null / 缺键 / 负数一律按「未观测」处理：不下发、也不补 0——补 0 等于把
+// 「不知道」伪装成「没命中」。output_tokens_details.reasoning_tokens 是规范
+// 默认字段（缺了它客户端会把思考 token 全算进正文），未观测时落 0。
 func (e *responsesEmitter) usagesObject() map[string]any {
 	u := e.usage
 	if len(u) == 0 {
 		return nil
 	}
-	num := func(keys ...string) (int64, bool) {
-		for _, k := range keys {
-			if v, ok := u[k].(float64); ok {
-				return int64(v), true
+	out := map[string]any{}
+	if v, ok := usageToken(u, "prompt_tokens"); ok {
+		out["input_tokens"] = v
+	}
+	if v, ok := usageToken(u, "completion_tokens"); ok {
+		out["output_tokens"] = v
+	}
+	if v, ok := usageToken(u, "total_tokens"); ok {
+		out["total_tokens"] = v
+	}
+	if _, ok := out["input_tokens"]; !ok {
+		if _, ok := out["output_tokens"]; !ok {
+			return nil
+		}
+	}
+	inputDetails := map[string]any{}
+	if c, ok := usageCachedTokens(u); ok {
+		inputDetails["cached_tokens"] = c
+	}
+	if d, ok := u["prompt_tokens_details"].(map[string]any); ok {
+		for k, v := range d {
+			if k != "cached_tokens" && v != nil {
+				inputDetails[k] = v
 			}
 		}
-		return 0, false
 	}
-	in, okIn := num("prompt_tokens", "input_tokens")
-	out, okOut := num("completion_tokens", "output_tokens")
-	if !okIn && !okOut {
-		return nil
+	out["input_tokens_details"] = inputDetails
+	outputDetails := map[string]any{"reasoning_tokens": float64(0)}
+	if v, ok := usageReasoningTokens(u); ok {
+		outputDetails["reasoning_tokens"] = v
 	}
-	cached := int64(0)
-	if d, ok := u["prompt_tokens_details"].(map[string]any); ok {
-		if v, ok := d["cached_tokens"].(float64); ok {
-			cached = int64(v)
-		}
-	}
-	if cached == 0 {
-		if v, ok := num("cache_read_input_tokens", "cached_tokens", "prompt_cache_hit_tokens"); ok {
-			cached = v
-		}
-	}
-	reasoning := int64(0)
 	if d, ok := u["completion_tokens_details"].(map[string]any); ok {
-		if v, ok := d["reasoning_tokens"].(float64); ok {
-			reasoning = int64(v)
+		for k, v := range d {
+			if k != "reasoning_tokens" && v != nil {
+				outputDetails[k] = v
+			}
 		}
 	}
-	if reasoning == 0 {
-		if v, ok := num("completion_thinking_tokens"); ok {
-			reasoning = v
+	out["output_tokens_details"] = outputDetails
+	return out
+}
+
+// usageNum 把 usage 里的计数字段转成非负 float64；null（键存在、值为 nil）、
+// 字符串、负数一律视为「未观测」。只判 `v, ok := m[k]` 会把 nil 当有效值下发，
+// 序列化后就是 "cached_tokens":null。
+func usageNum(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, n >= 0
+	case float32:
+		return float64(n), n >= 0
+	case int:
+		return float64(n), n >= 0
+	case int64:
+		return float64(n), n >= 0
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil && f >= 0
+	}
+	return 0, false
+}
+
+// usageToken 返回 usage 计数字段并保留原值类型（只做「是不是非负数字」的过滤）。
+func usageToken(m map[string]any, key string) (any, bool) {
+	v := m[key]
+	if _, ok := usageNum(v); !ok {
+		return nil, false
+	}
+	return v, true
+}
+
+// usageCachedTokens 按优先级取缓存命中数：
+// prompt_tokens_details.cached_tokens → prompt_cache_hit_tokens →
+// cache_read_input_tokens → cached_tokens。前一级是 0 时继续看别名；
+// 全都没有才返回 ok=false。
+func usageCachedTokens(u map[string]any) (float64, bool) {
+	best, ok := 0.0, false
+	if d, isMap := u["prompt_tokens_details"].(map[string]any); isMap {
+		best, ok = usageNum(d["cached_tokens"])
+	}
+	if !ok || best == 0 {
+		for _, k := range []string{"prompt_cache_hit_tokens", "cache_read_input_tokens", "cached_tokens"} {
+			if v, hit := usageNum(u[k]); hit {
+				best, ok = v, true
+				break
+			}
 		}
 	}
-	return map[string]any{
-		"input_tokens":          in,
-		"input_tokens_details":  map[string]any{"cached_tokens": cached},
-		"output_tokens":         out,
-		"output_tokens_details": map[string]any{"reasoning_tokens": reasoning},
-		"total_tokens":          in + out,
+	return best, ok
+}
+
+// usageReasoningTokens 取思考 token 数：优先
+// completion_tokens_details.reasoning_tokens，为 0/缺省时退
+// completion_thinking_tokens（只认正数）。都没有返回 ok=false，由调用方落 0。
+func usageReasoningTokens(u map[string]any) (float64, bool) {
+	if d, ok := u["completion_tokens_details"].(map[string]any); ok {
+		if v, hit := usageNum(d["reasoning_tokens"]); hit && v > 0 {
+			return v, true
+		}
 	}
+	if v, hit := usageNum(u["completion_thinking_tokens"]); hit && v > 0 {
+		return v, true
+	}
+	return 0, false
 }
 
 // ───────────────────────────── 兜底：chat.completion → response ─────────────────────────────
