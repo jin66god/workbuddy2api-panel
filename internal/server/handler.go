@@ -225,6 +225,18 @@ func NewHandler(cfg Config) *Handler {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// 本地页面跨域（applyCORS，见 cors.go）：CORS 头必须在任何 WriteHeader 之前落，
+	// 401/403 与流式响应也要让浏览器读得到真实错误。面板是管理面、与网关同源，
+	// 刻意不回 CORS——放开等于让同机任意网页借管理员密钥读面板数据、改配置。
+	// 预检不带凭据，直接 204；非本地来源不写头，照常落到下面的路由（浏览器读不到响应）。
+	if p := r.URL.Path; !strings.HasPrefix(p, "/panel/") && !strings.HasPrefix(p, "/admin/") {
+		if origin := r.Header.Get("Origin"); origin != "" && applyCORS(w.Header(), origin, strings.TrimSpace(h.loadLive().APIKey) != "") {
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+	}
 	if h.cfg.RequestLog != nil && h.tracedRequest(r) {
 		trace := &requestTrace{id: reqlog.NewRequestID(), start: time.Now(), path: r.URL.Path}
 		if isSearchPath(r.URL.Path) {
@@ -481,10 +493,18 @@ const (
 
 // models 返回模型列表：纯动态（缓存 10min），失败/无号返回空列表（无静态兜底——
 // 拉不出目录即意味着上游不可用，假名单只会让客户端选到 11102 的模型）。
+//
+// 同一个端点两种协议共用：带 anthropic-version / ?beta 的请求走 Anthropic 形状
+// （见 listing.go 的 anthropicModelList），其余照旧 object:list。
 func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
+	entries := h.modelList()
+	if wantsAnthropicModelShape(r) {
+		writeJSON(w, http.StatusOK, anthropicModelList(entries))
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"object": "list",
-		"data":   h.modelList(),
+		"data":   entries,
 	})
 }
 
