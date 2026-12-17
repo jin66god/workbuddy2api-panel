@@ -2452,6 +2452,11 @@ func (h *Handler) applyErrorPolicy(uid string, kind upstream.ErrKind, body, mode
 		// 零动作（不冷却/不熔断/不 NoteError），chat 循环已 fail-fast 终止轮转。
 	case upstream.ErrServer:
 		// 5xx 上游故障：Classify 已把 ≥500 判为 ErrServer，在此喂熔断计数（不再手写 status>=500）。
+		// 例外：无业务码的裸 HTTP 500（Bare500）不罚号，只换号。
+		if uerr != nil && uerr.Bare500 {
+			log.Printf("WARN: [server] acct=%s: 裸 HTTP 500 无业务码，不罚号（换号继续）", logfmt.Label(uid, ""))
+			return
+		}
 		h.cfg.Pool.NoteError(uid)
 	case upstream.ErrContentBlocked:
 		// 内容策略拦截（误报）：内容问题非账号问题，不罚账号（无冷却/熔断/NoteError）。

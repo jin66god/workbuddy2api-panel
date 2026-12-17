@@ -81,6 +81,10 @@ func PrepareBodyOptWithRounds(src []byte, sanitize bool, efforts map[string][]st
 		return src
 	}
 	obj["stream"] = true
+	// 客户端侧提示字段（OpenAI SDK 常在 chat 请求里带）：上游不一定认这两个键，
+	// 纯兼容清理，避免把未知字段带去撞严格校验。
+	delete(obj, "store")
+	delete(obj, "prompt_cache_retention")
 	// max_completion_tokens → max_tokens 翻译（吸收上游 PR #116，Closes #117）：
 	// OpenAI 规范里 max_tokens 已 deprecated、max_completion_tokens 是新字段；
 	// DeepSeek Harness 等新客户端只发别名。WorkBuddy 上游（CN /v2 与 global

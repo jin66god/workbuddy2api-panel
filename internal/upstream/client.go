@@ -116,6 +116,9 @@ type Error struct {
 	// 冷却时长回落调用方计算值。挂载点选在 Error 信封：Kind 决定「罚不罚」，
 	// RetryAfter 决定「罚多久」，同为上游响应的一等公民。
 	RetryAfter time.Duration
+	// Bare500 无业务码的裸 HTTP 500（body 非 JSON 信封或缺 code/0）：
+	// 网关/会话侧瞬时不可用，不是账号的错——调用方只换号不罚号。
+	Bare500 bool
 }
 
 func (e *Error) Error() string {
@@ -469,6 +472,39 @@ func modelBlockFields(body string) (code, msg string) {
 		}
 	}
 	return code, msg
+}
+
+// HasAnyBusinessCode 报告响应体是否为带非零业务码的 JSON 信封（顶层或嵌套）。
+// 裸 500 的判据只认这个：无信封/无 code/code=0 都算「无业务码」。
+func HasAnyBusinessCode(body string) bool {
+	var root any
+	if err := json.Unmarshal([]byte(body), &root); err != nil {
+		return false
+	}
+	var walk func(any) bool
+	walk = func(value any) bool {
+		switch node := value.(type) {
+		case map[string]any:
+			if code, ok := node["code"]; ok && code != nil {
+				if s := strings.TrimSpace(fmt.Sprint(code)); s != "" && s != "0" {
+					return true
+				}
+			}
+			for _, child := range node {
+				if walk(child) {
+					return true
+				}
+			}
+		case []any:
+			for _, child := range node {
+				if walk(child) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return walk(root)
 }
 
 // hasBusinessCode reports whether a JSON error envelope contains an exact
@@ -1362,7 +1398,14 @@ func (c *Client) doJSONRaw(req *http.Request) (apiEnvelope, []byte, error) {
 	}
 	if resp.StatusCode >= 400 {
 		kind := Classify(resp.StatusCode, string(raw))
-		return env, raw, &Error{Kind: kind, Status: resp.StatusCode, Msg: gatewayMsgFromResp(kind, resp, string(raw))}
+		msg := gatewayMsgFromResp(kind, resp, string(raw))
+		// 刷新 401 的鉴别信息常只在响应头里（WWW-Authenticate）——不带上，
+		// 保活日志只剩一句 Unauthorized，分不清网关拦截还是凭证被吊销。
+		if ch := strings.TrimSpace(resp.Header.Get("WWW-Authenticate")); ch != "" {
+			msg += " (WWW-Authenticate: " + truncate(ch, 160) + ")"
+		}
+		return env, raw, &Error{Kind: kind, Status: resp.StatusCode, Msg: msg,
+			Bare500: kind == ErrServer && resp.StatusCode == http.StatusInternalServerError && !HasAnyBusinessCode(string(raw))}
 	}
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return env, raw, fmt.Errorf("parse failed: %w (body: %s)", err, truncate(string(raw), 120))
@@ -1666,7 +1709,8 @@ func (c *Client) ChatStreamContext(ctx context.Context, a *auth.Auth, body []byt
 			if kind == ErrNone {
 				return nil, resp.StatusCode, raw, nil
 			}
-			ue := &Error{Kind: kind, Status: resp.StatusCode, Msg: gatewayMsgFromResp(kind, resp, string(raw))}
+			ue := &Error{Kind: kind, Status: resp.StatusCode, Msg: gatewayMsgFromResp(kind, resp, string(raw)),
+				Bare500: kind == ErrServer && resp.StatusCode == http.StatusInternalServerError && !HasAnyBusinessCode(string(raw))}
 			if d, ok := ParseRetryAfter(resp.Header); ok {
 				ue.RetryAfter = d
 			}
