@@ -399,7 +399,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o credit ./cmd/credit
 | 站点 | 登录页 | 说明 |
 |---|---|---|
 | `cn` 国内版 | `www.workbuddy.cn/login` | 默认；签到、成长任务、连登体系均在此站点。对话与计费主域同为 `www.workbuddy.cn` |
-| `intl` 国际版 | `www.workbuddy.ai/login` | 登录后自动注册地区、激活、领试用额度，不发起 CN 签到 |
+| `intl` 国际版 | `www.workbuddy.ai/login` | 登录后自动注册地区、激活、领试用额度；国际版每日签到活动 2026-12-16 已开放（按服务端活动状态执行） |
 
 > 网关按凭据里的 `domain` 自动选择国际域主机（`*.codebuddy.ai` → codebuddy.ai，`*.workbuddy.ai` → workbuddy.ai），不需要手工配 `global.chat_base`。已有账号的凭据不受影响。
 
@@ -412,7 +412,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o credit ./cmd/credit
 # 按提示在浏览器打开授权链接 → 回到终端确认 → 凭证落盘 auths/workbuddy-<uid>.json
 ```
 
-`login.sh` 内置授权 URL 获取 + 浏览器登录 + token 轮询 + 首次签到 + 凭证落盘 + 容器重启，全程无 PKCE（state 由服务端签发）。国际版自动跳过 CN 签到；state 文件记站点，`url` 与 `poll` 必须是同一站点（防换站）。账号池在容器启动时用 `auths/` 目录自动对齐，新增凭证文件即自动发现。
+`login.sh` 内置授权 URL 获取 + 浏览器登录 + token 轮询 + 首次签到 + 凭证落盘 + 容器重启，全程无 PKCE（state 由服务端签发）。国际版登录阶段走注册激活与试用领取，不发起国内站 CN 签到（国际版每日签到由排程及面板单号签到按活动状态执行）；state 文件记站点，`url` 与 `poll` 必须是同一站点（防换站）。账号池在容器启动时用 `auths/` 目录自动对齐，新增凭证文件即自动发现。
 
 > Windows 用户请用方式 A（或 WSL）；`login.sh` 需要 python3。
 

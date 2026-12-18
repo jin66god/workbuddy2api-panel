@@ -942,6 +942,15 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	busyWaited := false
 	// slotWaited 本次请求是否已经为「号都在途占满」等过一轮名额（issue #117）。
 	slotWaited := false
+	// paramInvalidRetried 本次请求是否已为 11133（模型供应商拒绝参数）同号重试过一次。
+	// 11133 的既定口径是请求级 fail-fast（同 body 换号也拒），但线上实测它也会偶发：
+	// 被拒绝前已烧数秒（不像参数校验秒拒），隔一会儿同 body 重放就成功。故给一次
+	// 同号重试（保住账号级前缀缓存，不换号不罚号、不占 MaxRotate 槽位），仍 11133
+	// 才按原样 400 透传。
+	paramInvalidRetried := false
+	// paramInvalidRetryUID 非空 = 下一轮要钉死用这个账号重试（同号才能保住账号级
+	// 前缀缓存，换号就是几十万 token 的全量 miss）。
+	paramInvalidRetryUID := ""
 
 	// 会话粘性：从请求体提取会话键并解析绑定号（找不到/无效则 stickyUID 为空，走普通轮换）。
 	// ExtractKey 与粘性开关解耦（issue #35 侧）：关闭粘性时会话头族的聚合主键仍按
@@ -1197,7 +1206,15 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 		// 选号：粘性号优先（PickByUIDForModel 已校验该模型可用性 + 在途未满），否则普通轮换。
 		var acct *auth.Auth
-		if stickyUID != "" {
+		if paramInvalidRetryUID != "" {
+			// 11133 偶发重试：钉死同号（不走 sticky / tried 路径）。该号若已不可用
+			// （冷却 / 在途占满 / 模型限额）→ PickByUIDForModel 返回 nil，下面照常回落常规选号。
+			acct = h.cfg.Pool.PickByUIDForModel(paramInvalidRetryUID, bareModel)
+			paramInvalidRetryUID = ""
+			if acct != nil && realm != "" && acct.Realm() != realm {
+				acct = nil
+			}
+		} else if stickyUID != "" {
 			acct = h.cfg.Pool.PickByUIDForModel(stickyUID, bareModel)
 			if acct == nil || (realm != "" && acct.Realm() != realm) {
 				// 粘性号在当前模型不可用（冷却/占满/该模型被 6004 限额）或 realm 不符 → 解绑，
@@ -1568,6 +1585,19 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			}
 			// 11133 模型供应商拒绝参数：同上，确定性请求级错误，换号无效。
 			if kind == upstream.ErrModelParamInvalid {
+				// 11133 偶发：同号重试一次（见 paramInvalidRetried 注释）。
+				if upstream.IsModelParamInvalid(string(respBody)) && !paramInvalidRetried {
+					paramInvalidRetried = true
+					log.Printf("retry: model=%s acct=%s upstream 11133 model_param_invalid（疑似偶发），%s 后同号重试一次",
+						bareModel, acct.UID, paramInvalidRetryWait)
+					if !sleepCtx(r.Context(), paramInvalidRetryWait) {
+						break // 客户端已断连：不必再试
+					}
+					failKeepBinding(acct.UID)
+					paramInvalidRetryUID = acct.UID // 下一轮钉死同号（保住前缀缓存）
+					i--                             // 重试不消耗 MaxRotate 槽位
+					continue
+				}
 				h.applyErrorPolicy(acct.UID, kind, string(respBody), bareModel, uerr)
 				failKeepBinding(acct.UID)
 				msg := string(respBody)

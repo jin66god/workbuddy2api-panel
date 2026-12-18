@@ -7,9 +7,9 @@
 //	POST /v2/billing/meter/daily-checkin      → 400 code=10001「签到活动未开启或已过期」
 //	国际客户端 main/account.js 里有 checkinStatus() / claimDailyCheckin() 两个方法
 //
-// 结论：**端点存在、客户端也有，活动本身当前未开放**。所以国际版不该像 CN 那样
-// 盲发写请求（每天必得一次 10001，多一次风控面），而是先读状态、只在
-// 「active 且当天未签」时才发 claim。
+// 结论：端点存在、客户端也有，活动状态以服务端返回的 active 为准。2026-12-16 起
+// 国际版签到活动已开放（每日 25 积分 + 3/7/14 天累计里程碑），仍保持「先读状态、
+// 只在 active 且当天未签时才发写请求」——活动关闭时不盲签。
 //
 // 与 CN 分档的差别（CN 分支见 scheduler.go 的 runCheckin）：
 //
@@ -29,8 +29,8 @@ import (
 
 // checkinGlobal 国际版签到：状态查询 → （仅 active 且未签）claim。
 //
-// 状态查询失败时不发写请求：国际版活动常态关闭，写请求的成功率完全取决于
-// 服务端是否配了活动；网络/鉴权出错时盲发只会把一个可诊断的读失败变成两个错误。
+// 状态查询失败时不发写请求：写请求的成功率完全取决于服务端是否配了活动；
+// 网络/鉴权出错时盲发只会把一个可诊断的读失败变成两个错误。
 func (s *Scheduler) checkinGlobal(a *auth.Auth) {
 	// 企业版无签到体系：上游对 daily-checkin 直接 400 10001「企业账号不支持该操作」。
 	if !a.SupportsPersonalEndpoints() {

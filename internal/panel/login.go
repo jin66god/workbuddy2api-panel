@@ -395,8 +395,8 @@ func (p *Panel) loginPoll(w http.ResponseWriter, r *http.Request) {
 	p.cfg.Pool.Revive(acct.UID) // 全新登录 = 人工恢复口径：清掉旧号遗留的禁用/冷却/熔断
 
 	// 顺带签到 + 余额刷新（幂等；失败不影响登录结果，只体现在返回字段里）。
-	// realm 分支：CN 走 DailyCheckin；global 无 CN 签到体系，改为注册激活 + trial 领取
-	// （D4 门控同 scheduler：CN 任务端点对 global 不发起任何调用）。
+	// realm 分支：CN 走 DailyCheckin；global 登录阶段走注册激活 + trial 领取
+	// （国际版每日签到由排程与面板单号签到按 checkin-activity-status 状态执行）。
 	checkinMsg := ""
 	remain := int64(-1)
 	total := int64(0)

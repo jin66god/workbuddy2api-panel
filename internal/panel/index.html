@@ -556,6 +556,7 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
   .uschart-hd .sw-p { background: var(--accent); }
   .uschart-hd .sw-c { background: var(--ok); }
   .uschart-hd .sw-t { background: var(--warn); }
+  .uschart-hd .sw-spd { background: var(--accent); }
   .uschart-body { padding: 8px 10px 4px; }
   .uschart-body svg { display: block; width: 100%; height: auto; }
   .uschart-body .ax { stroke: var(--line); stroke-width: 1; }
@@ -564,6 +565,9 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
   .uschart-body .tk { fill: var(--ink-3); font: 10px var(--mono); }
   .uschart-body .tk-avg { fill: var(--warn); font: 10px var(--mono); opacity: .9; }
   .uschart-body .tk-peak { fill: var(--ink-2); font: 600 10px var(--mono); }
+  /* 吐字速率折线：独立一张图，主色实线 + 小圆点（悬停看该桶明细）。 */
+  .uschart-body .speedline { fill: none; stroke: var(--accent); stroke-width: 1.8; opacity: .9; }
+  .uschart-body .speeddot { fill: var(--accent); opacity: .85; }
   .uschart-body rect.usbar { transition: opacity .12s; }
   .uschart-body rect.usbar:hover { opacity: .78; }
   .uschart-body .us-empty { padding: 30px 0; text-align: center; color: var(--ink-3); font-size: 12.5px; }
@@ -796,6 +800,10 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
       <span class="sep">/</span>
       <span class="meta" id="subMeta">-</span>
       <div class="grow"></div>
+      <a class="icon ghost" id="btnGitHub" href="https://github.com/jin66god/workbuddy2api-panel"
+         target="_blank" rel="noopener noreferrer" title="GitHub 仓库" aria-label="GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor"><path d="M8 .5a7.5 7.5 0 0 0-2.37 14.62c.37.07.5-.16.5-.36v-1.27c-2.08.45-2.52-1-2.52-1-.34-.87-.83-1.1-.83-1.1-.68-.46.05-.45.05-.45.75.05 1.14.77 1.14.77.67 1.15 1.76.82 2.19.63.07-.49.26-.82.47-1.01-1.66-.19-3.4-.83-3.4-3.7 0-.82.29-1.49.77-2.01-.08-.19-.34-.95.07-1.98 0 0 .63-.2 2.05.77a7.1 7.1 0 0 1 3.74 0c1.42-.97 2.04-.77 2.04-.77.41 1.03.15 1.79.08 1.98.48.52.77 1.19.77 2.01 0 2.88-1.75 3.51-3.41 3.7.27.23.51.68.51 1.38v2.04c0 .2.13.44.51.36A7.5 7.5 0 0 0 8 .5z"/></svg>
+      </a>
       <button class="icon ghost" id="btnTheme" title="当前：跟随系统，点击切换（跟随系统 → 浅色 → 深色）" aria-label="切换主题">
         <svg id="icoTheme" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8z"/></svg>
       </button>
@@ -872,6 +880,7 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
           <button class="xs" id="btnTravelAll">旅行巡检</button>
           <button class="xs" id="btnActivityAll">活跃上报</button>
           <button class="xs" id="btnKeepaliveAll" title="立即刷新全部账号的 token，不受「保活临期窗口」限制">全部保活</button>
+          <button class="xs" id="btnTokenUnit" title="切换用量数字的计量单位：英文缩写（k/m/b）或中文数量级（万/亿/万亿/亿亿）。只影响显示，不影响数据。">单位：英文</button>
         </header>
         <div class="tbl-wrap">
         <table class="acc">
@@ -1066,6 +1075,17 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
               </span>
             </div>
             <div id="usChart" class="uschart-body"></div>
+          </div>
+        </div>
+        <div class="pad">
+          <div class="uschart">
+            <div class="uschart-hd">
+              <span class="lb">吐字速率 时序</span>
+              <span class="note" id="usSpeedNote">—</span>
+              <span class="grow"></span>
+              <span class="legend"><i class="sw sw-spd"></i>吐字速率 (tok/s)<span class="sep"></span><i class="sw sw-t"></i>均值</span>
+            </div>
+            <div id="usSpeedChart" class="uschart-body"></div>
           </div>
         </div>
       </div>
@@ -1572,7 +1592,7 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
             <label class="realm-opt" style="white-space:nowrap"><input type="radio" name="addSite" value="cn"> 国内（workbuddy.cn）</label>
             <label class="realm-opt" style="white-space:nowrap"><input type="radio" name="addSite" value="intl"> 国际（workbuddy.ai）</label>
           </div>
-          <div class="hint" style="font-size:12px;margin-top:8px">三个站点各自独立签发 token：登录哪个站点就只在该站点可用，网关按凭据里的 domain 自动选主机。国内两个站是同一账号体系的两种签发域（codebuddy.cn / workbuddy.cn）；国际版登录后自动完成注册地区、激活与试用额度领取，不发起 CN 签到。</div>
+          <div class="hint" style="font-size:12px;margin-top:8px">三个站点各自独立签发 token：登录哪个站点就只在该站点可用，网关按凭据里的 domain 自动选主机。国内两个站是同一账号体系的两种签发域（codebuddy.cn / workbuddy.cn）；国际版登录阶段自动完成注册地区、激活与试用额度领取，不发起国内站签到（国际版每日签到由排程 / 单号签到按活动状态执行）。</div>
         </div>
         <div id="addLoad" class="state" hidden><span class="dots">正在获取授权链接</span></div>
         <div id="addReady" hidden>

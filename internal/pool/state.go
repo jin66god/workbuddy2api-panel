@@ -821,6 +821,7 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 		ATExpiresAt:          atExpires,
 		ATRemainingDays:      atDays,
 		InFlight:             int(e.inFlight.Load()),
+		InFlightMax:          p.inFlightLimit(e),
 		BreakerFails:         e.fails,
 		BreakerUntil:         e.breakerUntil,
 	}

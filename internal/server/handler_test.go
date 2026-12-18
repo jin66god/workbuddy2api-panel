@@ -31,6 +31,8 @@ func TestMain(m *testing.M) {
 	// 出口级退避默认 1s 起：真实等待会让传输层失败用例每次多睡 1-7 秒。
 	// 置 0 后 egressBackoff 恒 0（与 rotateBackoffBase=0 的测试口径一致）。
 	egressBackoffBase = 0
+	// 11133 偶发重试的等待同样置 0：否则每个 11133 用例要真睡 500ms。
+	paramInvalidRetryWait = 0
 	os.Exit(m.Run())
 }
 

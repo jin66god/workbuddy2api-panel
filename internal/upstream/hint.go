@@ -69,10 +69,9 @@ func GatewayHint(kind ErrKind, msg string, ctx HintContext) string {
 	case ErrSessionDead:
 		return "account session expired at upstream; the account is disabled until re-login"
 	case ErrHardCredit:
-		// 不能说「等签到恢复」：国际版账号没有签到活动（日志逐日「国际版签到活动
-		// 未开启，跳过」），积分只能靠充值/订阅恢复。旧文案对 global 号持有者是
-		// 一句永远不会兑现的承诺。
-		return "account credits exhausted at upstream; CN accounts recover via the next daily check-in, global accounts need a top-up"
+		// 国际版签到活动 2026-12-16 起已开放（每日 25 积分），两域都能靠下一次签到
+		// 回血；其余缺口才靠充值/订阅。
+		return "account credits exhausted at upstream; recover via the next daily check-in (when its reward is active) or top up"
 	case ErrUpstreamBusy:
 		// 6021 queue.full：渠道级容量满载。措辞明确「不是账号问题、换号无意义」，
 		// 指引客户端等待后重试（SDK 指数退避天然适配）。
@@ -216,6 +215,11 @@ func FrameKind(payload string) ErrKind {
 	}
 	return Classify(http.StatusBadRequest, f.Error.Message)
 }
+
+// IsModelParamInvalid 导出 11133 model_param_invalid 家族的 body 判定：11103（后端未启用）
+// 等也归 ErrModelParamInvalid，但只有 11133 家族已知会偶发，调用方可用本函数区分
+// 「偶发可重试」与「确定性参数拒绝」。
+func IsModelParamInvalid(body string) bool { return isModelParamInvalid(body) }
 
 // isModelParamInvalid 上游 11133 body 判定（code 11133 / extError.code=
 // model_param_invalid / msg 文案家族）。子串口径：hint 是补充说明非权威分类，

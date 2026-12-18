@@ -1652,6 +1652,22 @@ func TestStatusExposesRuntimeFields(t *testing.T) {
 	if st.InFlight != 1 {
 		t.Errorf("in_flight=%d want 1", st.InFlight)
 	}
+	if st.InFlightMax != 2 {
+		t.Errorf("in_flight_max=%d want 2", st.InFlightMax)
+	}
+	p.SetMaxInFlightGlobal(3)
+	g := &auth.Auth{UID: "g1"}
+	if _, err := auth.BackfillRealmFor(g, "global"); err != nil {
+		t.Fatalf("BackfillRealmFor(global): %v", err)
+	}
+	p.Add(g)
+	gst, _ := p.Status("g1")
+	if gst.InFlightMax != 3 {
+		t.Errorf("global in_flight_max=%d want 3", gst.InFlightMax)
+	}
+	if cst, _ := p.Status("u1"); cst.InFlightMax != 2 {
+		t.Errorf("cn in_flight_max=%d want 2", cst.InFlightMax)
+	}
 	p.SetBreaker(2, time.Hour, 2*time.Hour)
 	p.NoteError("u1") // breaker_fails=1
 	st, _ = p.Status("u1")

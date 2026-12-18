@@ -161,7 +161,11 @@ type Status struct {
 	// AuthRejectedAt 转入「已失效」的时刻（零值 = 未标记）。
 	AuthRejectedAt time.Time `json:"auth_rejected_at,omitempty"`
 	// 运行态（不持久化）：在途请求数 + 熔断器状态。
-	InFlight     int       `json:"in_flight"`
+	InFlight int `json:"in_flight"`
+	// InFlightMax 单账号在途上限（按 realm 分档，见 inFlightLimit）。
+	// 0 = 不限。透出给面板是为了让「在途 3」有意义——光看 3 不知道离满还有多远，
+	// 也不明白「为什么这个号突然分不到流量」（撞满被 selectable 排除）。
+	InFlightMax  int       `json:"in_flight_max"`
 	BreakerFails int       `json:"breaker_fails"`
 	BreakerUntil time.Time `json:"breaker_until,omitempty"`
 }

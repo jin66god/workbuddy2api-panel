@@ -756,7 +756,8 @@ func checkinOutcome(err error) (state, msg string) {
 }
 
 // accountCheckin 单号签到：DailyCheckin + 余额查询解冻（已签到等业务错误不阻塞余额刷新），
-// 与 scheduler.RunCheckinNow 的单号语义一致。
+// 与 scheduler.RunCheckinNow 的单号语义一致。国际版签到活动 2026-12-16 已开放
+// （每日 25 积分），单号签到与国内版走同一条链路，不再按 realm 跳过。
 func (p *Panel) accountCheckin(w http.ResponseWriter, r *http.Request) {
 	uid := r.PathValue("uid")
 	a := p.cfg.Pool.AuthByUID(uid)
@@ -767,13 +768,6 @@ func (p *Panel) accountCheckin(w http.ResponseWriter, r *http.Request) {
 	// 静态 API Key 账号无签到/成长任务体系：明确拒绝（不静默空跑），额度刷新请走 /balance。
 	if a.IsAPIKey() {
 		writeErr(w, http.StatusUnprocessableEntity, "API Key 账号无签到/成长任务体系（请用「额度」刷新企业口径额度）")
-		return
-	}
-	// 国际版签到活动当前未配置（checkin-activity-status active=false，daily-checkin
-	// 回 400 code=10001）：面板单号入口此前漏了 IsGlobal 门控，点一次就多撞一次上游。
-	// 与自动排程同口径：不盲发写请求，直接给出可读原因。
-	if a.IsGlobal() {
-		writeErr(w, http.StatusUnprocessableEntity, "国际版签到活动未开启（上游当前无该活动，已跳过；活动开放后自动排程会先查状态再签到）")
 		return
 	}
 	checkinMsg := ""

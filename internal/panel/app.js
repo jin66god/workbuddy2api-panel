@@ -3,6 +3,15 @@
 const LS_KEY = 'wb2api.key', LS_THEME = 'wb2api.theme';
 /* 账号备注与「积分到期提醒」折叠的本机键（同上：模块级声明放顶部，避开 TDZ）。 */
 const LS_REMARKS = 'wb2api.remarks.v1', LS_EXP_FOLD = 'wb2api.expfold.v1';
+/* 用量数字的计量单位偏好：english = k/m/b（默认，保持旧显示）；zh = 万/亿/万亿/亿亿。 */
+const zhTokenUnits = [
+  { base: 1e16, suffix: '亿亿' },
+  { base: 1e12, suffix: '万亿' },
+  { base: 1e8, suffix: '亿' },
+  { base: 1e4, suffix: '万' },
+];
+let tokenUnitStyle = 'english';
+try { if (localStorage.getItem('wb2api.tokenUnit') === 'zh') tokenUnitStyle = 'zh'; } catch (_) {}
 let remarksCache = null;
 let theme = localStorage.getItem(LS_THEME) || 'auto';   // auto | light | dark
 let view = 'accounts';
@@ -18,6 +27,7 @@ let reqEntries = [];
 let usDim = 'account', usCreditDim = 'account', usSort = 'total';
 let usageData = null;
 let reqRangeState = null; // 请求记录的时间范围（用量页的见 trangeState）
+let lastAccountsList = []; // 最近一次 renderAccounts 的入参（切换用量单位时重绘）
 
 const $ = id => document.getElementById(id);
 
@@ -311,6 +321,26 @@ function formatTokenCount(tokens) {
   const n = Number(tokens);
   if (!Number.isFinite(n) || n < 0) return '—';
   if (n < 1000) return String(Math.round(n));
+
+  // 用 typeof 判存在而不是直接引用：前端测试的 vm 上下文是**切片加载**的，
+  // 常量声明可能在切片外（拿不到就 ReferenceError）。未定义时按英文处理，
+  // 与默认值一致，测试与生产行为都不变。
+  if (typeof tokenUnitStyle !== 'undefined' && tokenUnitStyle === 'zh') {
+    let picked = null;
+    for (const u of zhTokenUnits) {
+      if (n >= u.base) { picked = u; break; }
+    }
+    if (!picked) return String(Math.round(n));
+    let v = Number((n / picked.base).toFixed(1));
+    // 进位升级：999.95 万 → 1000 万 应升到下一档（万→亿 是 1e4 倍）。
+    const idx = zhTokenUnits.indexOf(picked);
+    if (idx > 0 && v >= 10000) {
+      picked = zhTokenUnits[idx - 1];
+      v = Number((n / picked.base).toFixed(1));
+    }
+    return v + picked.suffix;
+  }
+
   const units = [['k', 1e3], ['m', 1e6], ['b', 1e9]];
   let unit = units[0];
   for (const candidate of units) {
@@ -423,8 +453,29 @@ function coolKindLabel(s, bl, dg) {
   return '限流冷却';
 }
 
+function inFlightCell(s) {
+  const used = Number(s.in_flight || 0);
+  const max = Number(s.in_flight_max || 0);
+  const usedColor = used > 0 ? 'var(--ok)' : 'var(--ink)';
+  const usedHtml = '<span style="color:' + usedColor + '">' + used + '</span>';
+
+  if (max <= 0) {
+    return '<td class="num" title="在途 ' + used + '（未设上限）">' + usedHtml + '</td>';
+  }
+
+  const full = used >= max;
+  const maxColor = full ? 'var(--bad)' : 'var(--ink-3)';
+  const tip = full
+    ? '在途 ' + used + ' / 上限 ' + max + ' —— 已触顶，该账号此刻不参与选号（等有请求完成后自动恢复）'
+    : '在途 ' + used + ' / 上限 ' + max;
+  return '<td class="num" title="' + esc(tip) + '">' + usedHtml +
+    '<span style="color:var(--ink-3)"> / </span>' +
+    '<span style="color:' + maxColor + '">' + max + '</span></td>';
+}
+
 function renderAccounts(list) {
   const tb = $('accBody');
+  if (typeof lastAccountsList !== 'undefined') lastAccountsList = Array.isArray(list) ? list : [];
   if (!list.length) {
     tb.innerHTML = '<tr><td colspan="9"><div class="empty"><div class="big">账号池是空的</div>点击右上角「添加账号」，用浏览器登录一个 WorkBuddy 账号</div></td></tr>';
     return;
@@ -495,7 +546,7 @@ function renderAccounts(list) {
       '<td>' + tag + note + rateLimits + '</td>' +
       '<td class="cred" title="' + esc(credTip) + '"><div class="n">' + cred + '</div><div class="bar"><i style="width:' + pct + '%"></i></div></td>' +
       '<td class="num">' + (s.success_count || 0) + ' <span style="color:var(--ink-3)">/</span> <span style="color:var(--bad)">' + (s.err_total || 0) + '</span></td>' +
-      '<td class="num">' + (s.in_flight || 0) + '</td>' +
+      inFlightCell(s) +
       '<td class="num usage-cell" title="' + esc(usageTitle) + '"><span class="usage-line" aria-label="' + esc(usageTitle) + '">' +
         '<span class="usage-item usage-count"><b>' + req + '</b><em>次</em></span>' +
         '<span class="usage-item usage-total"><b>' + totalTok + '</b>' + totalTokUnit + '</span>' +
@@ -737,6 +788,41 @@ $('btnActivityAll').onclick = async () => {
   try { await api('activity_all', { method: 'POST' }); toast('活跃上报已开始，结果见日志', 'ok'); }
   catch (e) { toast(e.message, 'err'); }
 };
+
+// toggleTokenUnit 切换用量单位（英文 k/m/b ⇄ 中文 万/亿/万亿/亿亿）。
+//
+// 两处入口共用：账号池工具栏的按钮、以及用量页「总 token」卡片本身（整卡可点）。
+// 切换后重绘所有用到格式化的地方：账号表与用量页 KPI 必须同步，否则同屏两种写法
+// 会让人以为是两个不同的数。
+function toggleTokenUnit() {
+  tokenUnitStyle = tokenUnitStyle === 'zh' ? 'english' : 'zh';
+  try { localStorage.setItem('wb2api.tokenUnit', tokenUnitStyle); } catch (_) {}
+  const btn = $('btnTokenUnit');
+  if (btn) btn.textContent = '单位：' + (tokenUnitStyle === 'zh' ? '中文' : '英文');
+  if (typeof lastAccountsList !== 'undefined' && lastAccountsList.length) renderAccounts(lastAccountsList);
+  // 用量页可能没渲染过（用户没打开过），renderUsage 内部自行判断数据是否就绪。
+  // 传当前缓存重绘（renderUsage 会把入参存回 usageData，传 undefined 会清空数据）。
+  if (typeof usageData !== 'undefined' && usageData && usageData.totals) {
+    try { renderUsage(usageData); } catch (_) {}
+  }
+  toast('用量单位已切换为' + (tokenUnitStyle === 'zh' ? '中文数量级（万/亿/万亿）' : '英文缩写（k/m/b）'), 'ok');
+}
+
+const btnTokenUnit = $('btnTokenUnit');
+if (btnTokenUnit) {
+  btnTokenUnit.textContent = '单位：' + (tokenUnitStyle === 'zh' ? '中文' : '英文');
+  btnTokenUnit.addEventListener('click', toggleTokenUnit);
+}
+
+// KPI 卡片动作（目前只有「总 token」切单位）。
+// 用事件委托绑在容器上：usStats 的 innerHTML 每轮刷新都重建，直接绑元素会失效。
+const usStatsEl = $('usStats');
+if (usStatsEl && typeof usStatsEl.addEventListener === 'function') {
+  usStatsEl.addEventListener('click', ev => {
+    const card = ev.target.closest('[data-kpi-act]');
+    if (card && card.dataset.kpiAct === 'tokenUnit') toggleTokenUnit();
+  });
+}
 
 /* ── 模型 ─────────────────────────────────────────────────────────── */
 /* 实测上限标注：scripts/probe_max_tokens.py --panel-out 写入探测结果，
@@ -2493,6 +2579,15 @@ function reattachQueueView() {
 
 function fmtTok(n) {
   n = Number(n || 0);
+  // 与 formatTokenCount 共用 tokenUnitStyle：用量页的总量卡片和账号表的用量列
+  // 必须同一套单位，否则同屏出现「1.25B」和「12.5亿」会让人以为是两个数。
+  if (typeof tokenUnitStyle !== 'undefined' && tokenUnitStyle === 'zh') {
+    if (n >= 1e16) return (n / 1e16).toFixed(2) + '亿亿';
+    if (n >= 1e12) return (n / 1e12).toFixed(2) + '万亿';
+    if (n >= 1e8) return (n / 1e8).toFixed(2) + '亿';
+    if (n >= 1e4) return (n / 1e4).toFixed(1) + '万';
+    return String(n);
+  }
   if (n >= 1e9) return trimFixed((n / 1e9).toFixed(2)) + 'B';
   if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
   if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
@@ -2532,8 +2627,12 @@ function usStat(v, k, cls) {
 
 /* usKpi 用量页的指标卡。比账号池的 .stat 多两样：语义色轨（cls）与副标题（sub，
    放"占比 / 均速率"这类解释性数字）；bar 是卡片内的构成条 HTML，只有需要时才传。 */
-function usKpi(v, k, cls, sub, bar) {
-  return '<div class="kpi ' + (cls || '') + '">' +
+function usKpi(v, k, cls, sub, bar, act) {
+  // act：可选动作名，非空时整张卡可点（目前只有「总 token」用它切单位）。
+  const actAttr = act
+    ? ' data-kpi-act="' + esc(act) + '" style="cursor:pointer" title="点击切换单位（英文 / 中文数量级）"'
+    : '';
+  return '<div class="kpi ' + (cls || '') + '"' + actAttr + '>' +
     '<div class="k">' + esc(k) + '</div>' +
     '<div class="v">' + esc(v) + '</div>' +
     (bar || '') +
@@ -2548,7 +2647,7 @@ function usMixBar(prompt, completion, total) {
   if (!t) return '';
   const pp = Math.max(0, Math.min(100, Number(prompt || 0) / t * 100));
   const pc = Math.max(0, Math.min(100, Number(completion || 0) / t * 100));
-  return '<span class="us-mix" title="prompt ' + pp.toFixed(1) + '% · completion ' + pc.toFixed(1) + '%">' +
+  return '<span class="us-mix" title="prompt（输入）' + pp.toFixed(1) + '% · completion（输出）' + pc.toFixed(1) + '%">' +
     '<i class="p" style="width:' + pp.toFixed(2) + '%"></i>' +
     '<i class="c" style="width:' + pc.toFixed(2) + '%"></i>' +
     '</span>';
@@ -2751,13 +2850,13 @@ function renderUsage(d) {
     usKpi(fmtTok(total), '总 token', 'c-accent',
       'prompt ' + usPct(pt, total),
       '<div class="kbar"><i style="width:' + pctW(pt) + ';background:var(--accent)"></i>' +
-      '<i style="width:' + pctW(ct) + ';background:var(--ok)"></i></div>') +
+      '<i style="width:' + pctW(ct) + ';background:var(--ok)"></i></div>', 'tokenUnit') +
     // 缓存：命中的 prompt token 绝对值 + 命中率。与总 token / prompt 同排，
     // 因为「这 567M prompt 里有多少是复用命中」必须挨着看才有意义。
     usKpi(cacheTotal ? fmtTok(cacheHit) : '—', '缓存', 'c-accent',
       cacheTotal ? '命中率 ' + cacheRateText(cacheHit, cacheMiss) : '无缓存样本') +
-    usKpi(fmtTok(pt), 'prompt', 'c-soft', '占比 ' + usPct(pt, total)) +
-    usKpi(fmtTok(ct), 'completion', 'c-ok', '占比 ' + usPct(ct, total)) +
+    usKpi(fmtTok(pt), 'prompt（输入）', 'c-soft', '占比 ' + usPct(pt, total)) +
+    usKpi(fmtTok(ct), 'completion（输出）', 'c-ok', '占比 ' + usPct(ct, total)) +
     usKpi(String(errs), '失败尝试', errs ? 'c-warn' : 'c-mute',
       okRate == null ? '—' : (errs ? '成功率 ' + okRate.toFixed(1) + '%' : '成功率 100%')) +
     usKpi(fmtMs(t.avg_latency_ms), '平均延迟', 'c-soft',
@@ -2795,6 +2894,7 @@ function renderUsage(d) {
   renderUsageDim();
   renderCreditDim();
   renderUsageChart(usageData.series || []);
+  renderUsageSpeedChart(usageData.series || []);
   renderUsageHours(usageData.series || []);
 }
 
@@ -2983,8 +3083,8 @@ function renderUsageChart(series) {
     // 根下 —— 整张图只有一个 tooltip（浏览器取第一个），悬停任何柱子都显示同一
     // 份数据（issue #128）。包进 <g> 后 tooltip 跟随该柱，且堆叠的两段
     //（prompt + completion）共用同一个提示。
-    out += '<g><title>' + esc(p.raw) + '  ' + fmtTok(p.pt) + ' prompt / ' +
-           fmtTok(p.ct) + ' completion / ' + p.req + ' 次</title>';
+    out += '<g><title>' + esc(p.raw) + '  ' + fmtTok(p.pt) + ' prompt（输入）/ ' +
+           fmtTok(p.ct) + ' completion（输出）/ ' + p.req + ' 次</title>';
     // 圆角只给堆叠顶端（贴轴的底边保持方角，柱子才像"立"在基线上）。
     // 类名用 usbar 而不是 bar：账号池的积分条是 .bar{height:3px}，而 SVG2 里
     // height 是 rect 的 CSS 几何属性，同名类会把每根柱子压成 3px 高（踩过）。
@@ -3067,6 +3167,129 @@ function renderUsageChart(series) {
              (PT + ih) + '" style="opacity:.45"/>';
     }
     prevDay = d;
+  }
+
+  out += '</svg>';
+  host.innerHTML = out;
+}
+
+/* renderUsageSpeedChart 吐字速率（tok/s）时序折线图。
+ *
+ * 数据：每桶的 avg_tokens_per_second（后端 Agg.AvgTPS）。没观测到速率的桶后端给 0，
+ * 这里把 <=0 当「无观测」断线 —— 不画成 0 tok/s：0 是「很慢」，没测是「不知道」，
+ * 混同会让人以为模型卡死过。
+ *
+ * 与 Token 时序共用同一套时间轴口径（真实时间轴 + 同样 6 个刻度），上下两图竖向
+ * 对齐，可以对照「某个 token 高峰点的速度」。
+ */
+function renderUsageSpeedChart(series) {
+  const host = $('usSpeedChart');
+  if (!host) return;
+  const pts = [];
+  for (const p of series) {
+    const t = parsePointTime(p);
+    if (t === null) continue;
+    const r = Number(p.avg_tokens_per_second || 0);
+    pts.push({ t, scope: p.scope, raw: p.t, rate: r > 0 ? r : null, req: Number(p.requests || 0) });
+  }
+  const note = $('usSpeedNote');
+  if (!pts.length) {
+    host.innerHTML = '<div class="us-empty">暂无用量数据。</div>';
+    if (note) note.textContent = '—';
+    return;
+  }
+  const valid = pts.filter(p => p.rate !== null);
+  if (!valid.length) {
+    host.innerHTML = '<div class="us-empty">暂无速率样本（只有流式且能测到首帧→末帧的请求才计入）。</div>';
+    if (note) note.textContent = '—';
+    return;
+  }
+
+  const W = 1200, H = 160, PL = 58, PR = 14, PT = 16, PB = 28;
+  const iw = W - PL - PR, ih = H - PT - PB;
+  const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
+  const span = Math.max(1, t1 - t0);
+
+  let peak = valid[0];
+  let sum = 0;
+  for (const p of valid) {
+    sum += p.rate;
+    if (p.rate > peak.rate) peak = p;
+  }
+  const avg = sum / valid.length;
+  const max = Math.max(1, peak.rate * 1.08);
+  if (note) {
+    note.textContent =
+      valid.length + ' 个样本点 · 峰值 ' + fmtRate(peak.rate) + ' @ ' + fmtTokTimeLabel(peak) +
+      ' · 均值 ' + fmtRate(avg);
+  }
+
+  const xOf = t => PL + (t - t0) / span * iw;
+  const yOf = v => PT + ih - ih * (v / max);
+
+  let out = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" preserveAspectRatio="xMidYMid meet">';
+
+  // y 轴网格 + 刻度（单位 tok/s，标在刻度值上）
+  for (let i = 0; i <= 4; i++) {
+    const y = PT + ih - (ih * i / 4);
+    out += '<line class="gl" x1="' + PL + '" y1="' + y.toFixed(1) + '" x2="' + (W - PR) +
+           '" y2="' + y.toFixed(1) + '"/>';
+    out += '<text class="tk" x="' + (PL - 6) + '" y="' + (y + 3.5).toFixed(1) +
+           '" text-anchor="end">' + Math.round(max * i / 4) + '</text>';
+  }
+
+  // 均值虚线（与 Token 图同语言：虚线 = 参考线）
+  if (avg > 0 && avg < max) {
+    const y = yOf(avg);
+    out += '<line class="avg" x1="' + PL + '" y1="' + y.toFixed(1) + '" x2="' + (W - PR) +
+           '" y2="' + y.toFixed(1) + '"/>';
+    out += '<text class="tk-avg" x="' + (PL + 5) + '" y="' + (y - 4).toFixed(1) +
+           '" text-anchor="start">均值 ' + fmtRate(avg) + '</text>';
+  }
+
+  // 折线：无观测处断开（不跨空档连线），每点小圆点带 <title> 悬停看明细
+  let seg = [];
+  const flush = () => {
+    if (seg.length > 1) out += '<polyline class="speedline" points="' + seg.join(' ') + '"/>';
+    seg = [];
+  };
+  for (const p of pts) {
+    if (p.rate === null) { flush(); continue; }
+    const x = xOf(p.t).toFixed(1), y = yOf(p.rate).toFixed(1);
+    seg.push(x + ',' + y);
+    out += '<circle class="speeddot" cx="' + x + '" cy="' + y + '" r="1.8"><title>' +
+           esc(p.raw) + '  ' + fmtRate(p.rate) + ' / ' + p.req + ' 次</title></circle>';
+  }
+  flush();
+
+  // 峰值标注
+  {
+    const px = xOf(peak.t), py = yOf(peak.rate);
+    const anchor = px > W - PR - 90 ? 'end' : 'middle';
+    out += '<text class="tk-peak" x="' + Math.max(PL, Math.min(W - PR, px)).toFixed(1) +
+           '" y="' + Math.max(10, py - 5).toFixed(1) + '" text-anchor="' + anchor + '">峰值 ' +
+           fmtRate(peak.rate) + '</text>';
+  }
+
+  out += '<line class="ax" x1="' + PL + '" y1="' + (PT + ih) + '" x2="' + (W - PR) + '" y2="' + (PT + ih) + '"/>';
+
+  // x 轴刻度：与上图相同口径（6 个位置取最近的实际点）
+  const TICKS = Math.min(6, pts.length);
+  const usedLabel = new Set();
+  for (let k = 0; k < TICKS; k++) {
+    const target = t0 + span * (TICKS === 1 ? 0.5 : k / (TICKS - 1));
+    let bi = 0, best = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const d = Math.abs(pts[i].t - target);
+      if (d < best) { best = d; bi = i; }
+    }
+    if (usedLabel.has(bi)) continue;
+    usedLabel.add(bi);
+    const p = pts[bi];
+    const cx = xOf(p.t);
+    const anchor = cx < PL + 14 ? 'start' : (cx > W - PR - 14 ? 'end' : 'middle');
+    out += '<text class="tk" x="' + Math.max(PL, Math.min(W - PR, cx)).toFixed(1) +
+           '" y="' + (PT + ih + 15) + '" text-anchor="' + anchor + '">' + esc(fmtTokTimeLabel(p)) + '</text>';
   }
 
   out += '</svg>';

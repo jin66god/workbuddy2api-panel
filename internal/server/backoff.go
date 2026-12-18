@@ -70,6 +70,11 @@ var slotWaitMax = modelBusyWaitMax
 // 一下」——直连出口被本域全部账号共用，换号换不到别的链路。测试置 0 跳过真实等待。
 var egressBackoffBase = 1 * time.Second
 
+// paramInvalidRetryWait 11133（模型供应商拒绝参数）偶发拒绝的同号重试等待。
+// 上游拒绝前已烧数秒（非参数校验秒拒），隔一小会儿再打一次有机会换到正常节点；
+// 测试置 0 跳过真实等待（TestMain 已置）。
+var paramInvalidRetryWait = 500 * time.Millisecond
+
 const (
 	// egressBackoffCap 出口级退避封顶。
 	egressBackoffCap = 15 * time.Second
