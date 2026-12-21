@@ -1588,11 +1588,11 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
         <div id="addPick">
           <div class="hint" style="font-size:12px;margin-bottom:4px">登录站点</div>
           <div class="realm-row">
-            <label class="realm-opt" style="white-space:nowrap"><input type="radio" name="addSite" value="codebuddy-cn" checked> 国内（codebuddy.cn）</label>
-            <label class="realm-opt" style="white-space:nowrap"><input type="radio" name="addSite" value="cn"> 国内（workbuddy.cn）</label>
+            <label class="realm-opt" style="white-space:nowrap"><input type="radio" name="addSite" value="cn" checked> 国内（workbuddy.cn）</label>
+            <label class="realm-opt" style="white-space:nowrap"><input type="radio" name="addSite" value="codebuddy-cn"> 国内（codebuddy.cn）</label>
             <label class="realm-opt" style="white-space:nowrap"><input type="radio" name="addSite" value="intl"> 国际（workbuddy.ai）</label>
           </div>
-          <div class="hint" style="font-size:12px;margin-top:8px">三个站点各自独立签发 token：登录哪个站点就只在该站点可用，网关按凭据里的 domain 自动选主机。国内两个站是同一账号体系的两种签发域（codebuddy.cn / workbuddy.cn）；国际版登录阶段自动完成注册地区、激活与试用额度领取，不发起国内站签到（国际版每日签到由排程 / 单号签到按活动状态执行）。</div>
+          <div class="hint" style="font-size:12px;margin-top:8px">三个站点各自独立签发 token：登录哪个站点就只在该站点可用，网关按凭据里的 domain 自动选主机。国内两个站是同一账号体系的两种签发域（workbuddy.cn / codebuddy.cn）；国际版登录阶段自动完成注册地区、激活与试用额度领取，不发起国内站签到（国际版每日签到由排程 / 单号签到按活动状态执行）。</div>
         </div>
         <div id="addLoad" class="state" hidden><span class="dots">正在获取授权链接</span></div>
         <div id="addReady" hidden>

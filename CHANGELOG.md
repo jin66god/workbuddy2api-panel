@@ -1,3 +1,11 @@
+## v1.28.22
+
+### 修复
+
+- **添加账号默认登录站点改为国内（workbuddy.cn）**：登录站点单选顺序调整为
+  国内（workbuddy.cn）→ 国内（codebuddy.cn）→ 国际（workbuddy.ai），默认选中 workbuddy.cn；
+  与 yreidev 1.16 登录口径一致（该站 `www.workbuddy.cn` 三端点实签正常）。国内仍是两个入口。
+
 ## v1.28.21（2026-12-19）
 
 ### 修复
