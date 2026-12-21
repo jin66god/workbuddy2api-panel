@@ -33,7 +33,7 @@ func TestSiteTableMatchesOfficialLinks(t *testing.T) {
 	if !strings.HasSuffix(state, "/v2/plugin/auth/state?platform=workbuddy") {
 		t.Errorf("CN state 端点 platform 错: %s", state)
 	}
-	if !strings.Contains(state, "copilot.tencent.com") {
+	if !strings.Contains(state, "www.workbuddy.cn") {
 		t.Errorf("CN API base 错: %s", state)
 	}
 	if !strings.HasSuffix(token, "/v2/plugin/auth/token?state=") || !strings.HasSuffix(account, "/v2/plugin/login/account?state=") {

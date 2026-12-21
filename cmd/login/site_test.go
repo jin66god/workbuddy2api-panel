@@ -19,11 +19,11 @@ func TestParseSiteArgs(t *testing.T) {
 	}{
 		{"intl", []string{"--site=intl", "url"}, loginsite.SiteIntl, loginsite.BaseWorkBuddy, []string{"url"}, false},
 		{"workbuddy-alias", []string{"--site", "workbuddy", "poll"}, loginsite.SiteIntl, loginsite.BaseWorkBuddy, []string{"poll"}, false},
-		{"cn-default", []string{"url"}, loginsite.SiteCN, "https://copilot.tencent.com", []string{"url"}, false},
+		{"cn-default", []string{"url"}, loginsite.SiteCN, "https://www.workbuddy.cn", []string{"url"}, false},
 		// 老脚本只传 realm=global → 国际版（workbuddy.ai，语义不变）。
 		{"realm-global", []string{"--realm=global", "url"}, loginsite.SiteIntl, loginsite.BaseWorkBuddy, []string{"url"}, false},
 		// --site 显式优先，同时消化 --realm。
-		{"site-wins", []string{"--realm=global", "--site=cn", "url"}, loginsite.SiteCN, "https://copilot.tencent.com", []string{"url"}, false},
+		{"site-wins", []string{"--realm=global", "--site=cn", "url"}, loginsite.SiteCN, "https://www.workbuddy.cn", []string{"url"}, false},
 		{"invalid", []string{"--site=tokyo", "url"}, "", "", nil, true},
 		{"missing", []string{"--site"}, "", "", nil, true},
 	}

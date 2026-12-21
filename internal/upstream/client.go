@@ -1509,6 +1509,11 @@ func adoptNewerTokensFromDisk(a *auth.Auth) bool {
 	if disk.RefreshToken == a.RefreshToken {
 		return false
 	}
+	// 单调性守卫：内存与磁盘都有到期时间且磁盘更旧时，视为历史写盘失败的残留旧凭证，
+	// 绝不倒退回旧 RT（否则再刷新就是旧 RT 重放 → 12153）。
+	if a.ExpiresAt > 0 && disk.ExpiresAt > 0 && disk.ExpiresAt < a.ExpiresAt {
+		return false
+	}
 	a.AccessToken = disk.AccessToken
 	a.RefreshToken = disk.RefreshToken
 	if disk.ExpiresAt > 0 {
@@ -1563,21 +1568,29 @@ func (c *Client) refreshTokenOnce(a *auth.Auth) error {
 		Domain       string `json:"domain"`
 	}
 	if err := json.Unmarshal(data, &tok); err != nil || tok.AccessToken == "" {
+		// 异常响应里若上游已下发新 refreshToken（不含/缺 accessToken），仍必须保存新 RT：
+		// 旧 RT 已被消费，下次重放旧 RT 会撞 12153 并吊销整条令牌链。
+		if tok.RefreshToken != "" && tok.RefreshToken != rtSnapshot {
+			c.persistRotatedRefreshToken(a, rtSnapshot, tok.RefreshToken)
+		}
 		return fmt.Errorf("refresh_failed: no accessToken in response — re-login required")
 	}
+	if tok.AccessToken == atBefore {
+		if tok.RefreshToken != "" && tok.RefreshToken != rtSnapshot {
+			c.persistRotatedRefreshToken(a, rtSnapshot, tok.RefreshToken)
+		}
+		return fmt.Errorf("refresh_failed: refresh did not produce a new access token")
+	}
 
-	// 第 2 段（锁内）：校验快照一致后写回。
+	// 第 2 段（锁内）：校验快照一致后写回，并**立即原子落盘**。
+	// 旧实现只写内存、落盘交给调用方 SaveAtomicRetry()；刷新成功到写盘之间若进程退出或写盘失败，
+	// 磁盘上仍是旧 RT，下次启动重放旧 RT 就会 12153 吊销整条链。
 	a.Lock()
-	defer a.Unlock()
 	// 写回守卫是 AND 语义：锁外期间另一刷新已完成 → 两 token 必同时变化（实测 R-D：
 	// refresh 响应 accessToken/refreshToken 总是一起 rotate，写回也同时写两个），AND
-	// 即「并发刷新已完成」判据；AND 与 OR 在真实形态下等价。唯 OR 会额外放弃的
-	// 「只有单 token 变化」（如手工只改 auth 文件一个字段）不构成放弃条件——本次
-	// 结果覆盖手工编辑。
+	// 即「并发刷新已完成」判据。
 	if a.AccessToken != atBefore && a.RefreshToken != rtSnapshot {
-		// 锁外期间另一 goroutine 已完成刷新：新 token 已生效，本次结果不必再写
-		// （实测 R-E：服务端无 rotation 撤销，并发双刷新拿到的两个新 token 都有效，
-		// 后写覆盖先写二者等价可用；提前返回避免无意义覆盖与 ExpiresAt 抖动）。
+		a.Unlock()
 		return nil
 	}
 	a.AccessToken = tok.AccessToken
@@ -1587,16 +1600,40 @@ func (c *Client) refreshTokenOnce(a *auth.Auth) error {
 	if tok.Domain != "" {
 		a.Domain = tok.Domain
 	}
-	// preserveExpiry：响应缺 expiresIn 时保留旧过期时间，避免刷新风暴。
-	// 实测 R-D 响应恒带 expiresIn=5184000（60d）——缺省分支仅为防御，保留旧值
-	// 避免过期判定漂移。同理，超过 10 年的 expiresIn 按脏值处理保留旧值：
-	// 实测 JWT exp-iat 与 expiresIn 严格自洽（R-F），超量级值只会是上游脏数据，
-	// 照写会把 ExpiresAt 推到荒谬未来 → NeedsRefresh 永假 → token 永不刷新
-	// 反而真过期失效。
+	// preserveExpiry：响应缺 expiresIn 时保留旧过期时间，避免刷新风暴；超 10 年按脏数据忽略。
 	if tok.ExpiresIn > 0 && time.Duration(tok.ExpiresIn)*time.Second < refreshTokenExpiresInMax {
 		a.ExpiresAt = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).Unix()
 	}
+	a.Unlock()
+	if a.FilePath != "" {
+		if serr := a.SaveAtomic(); serr != nil {
+			log.Printf(
+				"ERR: [upstream] refresh acct=%s: 新令牌写盘失败（重启后可能重放旧 refreshToken 触发 12153）: %v",
+				logfmt.Label(a.UID, a.Nickname), serr,
+			)
+		}
+	}
 	return nil
+}
+
+// persistRotatedRefreshToken 在刷新响应异常（缺新 accessToken 或与旧相同）但上游已轮换 refreshToken 时，
+// 仍把新 RT 写回并落盘，避免旧 RT 重放导致整条凭证链被吊销。
+func (c *Client) persistRotatedRefreshToken(a *auth.Auth, rtSnapshot, newRT string) {
+	a.Lock()
+	if a.RefreshToken != rtSnapshot {
+		a.Unlock()
+		return
+	}
+	a.RefreshToken = newRT
+	a.Unlock()
+	log.Printf("WARN: [upstream] refresh acct=%s: 响应异常但已返回新 refreshToken，已保存新 RT 防止重放吊销",
+		logfmt.Label(a.UID, a.Nickname))
+	if a.FilePath != "" {
+		if serr := a.SaveAtomic(); serr != nil {
+			log.Printf("ERR: [upstream] refresh acct=%s: 保存轮换后 refreshToken 失败: %v",
+				logfmt.Label(a.UID, a.Nickname), serr)
+		}
+	}
 }
 
 // ChatStream 发 chat 请求并返回原始 SSE body 流（调用方负责 Close）。

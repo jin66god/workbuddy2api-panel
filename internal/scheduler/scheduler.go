@@ -39,6 +39,16 @@ type Config struct {
 	AccountSpreadMinutes       int
 	AccountSpreadMinGapSeconds int
 
+	// TaskSlotJitter / TaskKindStagger / TaskAccountDelay / TaskAccountJitter：
+	//   - TaskSlotJitter：整点/周期任务启动随机延迟上限（[0, d)，0 = 准点）；
+	//   - TaskKindStagger：同一槽位多类任务按顺序错开的基础间隔（0 = 同时派发）；
+	//   - TaskAccountDelay + TaskAccountJitter：同一任务内账号之间「固定间隔 + 随机附加」
+	//     （jitter 在 [0, jitter) 里随机，0 = 不附加），打散多账号同秒请求的时间指纹。
+	TaskSlotJitter    time.Duration
+	TaskKindStagger   time.Duration
+	TaskAccountDelay  time.Duration
+	TaskAccountJitter time.Duration
+
 	// KeepaliveRefreshWindow 周期保活的临期窗口：排程到点的 token 保活只刷新
 	// NeedsRefresh(window) 为真的账号（剩余有效期 <= window，或已过期/无 expiry），
 	// 避免每天对全部账号轮换 refresh token（上游对 RT 有反放，轮换面越大越危险）。
@@ -131,6 +141,12 @@ type Scheduler struct {
 	// 调用，间隔热改统一走 Set*Interval，不重复起 goroutine。
 	balanceStarted atomic.Bool
 	sweepStarted   atomic.Bool
+
+	// 任务时间指纹打散参数（时间纳秒，atomic 热更新）。
+	taskSlotJitter    atomic.Int64
+	taskKindStagger   atomic.Int64
+	taskAccountDelay  atomic.Int64
+	taskAccountJitter atomic.Int64
 }
 
 // New 构建。
@@ -153,13 +169,53 @@ func New(cfg Config) *Scheduler {
 	if cfg.KeepaliveRefreshWindow == 0 {
 		cfg.KeepaliveRefreshWindow = 7 * 24 * time.Hour
 	}
-	return &Scheduler{
+	s := &Scheduler{
 		cfg:           cfg,
 		adoptTried:    make(map[string]string),
 		rearmSchedule: make(chan struct{}, 1),
 		rearmBalance:  make(chan struct{}, 1),
 		rearmSweep:    make(chan struct{}, 1),
 	}
+	s.SetTaskPacing(cfg.TaskSlotJitter, cfg.TaskKindStagger, cfg.TaskAccountDelay, cfg.TaskAccountJitter)
+	return s
+}
+
+// SetTaskPacing 热更新任务时间指纹打散参数（负值按 0 处理）。
+func (s *Scheduler) SetTaskPacing(slotJitter, kindStagger, accountDelay, accountJitter time.Duration) {
+	clamp := func(d time.Duration) int64 {
+		if d < 0 {
+			return 0
+		}
+		return int64(d)
+	}
+	s.taskSlotJitter.Store(clamp(slotJitter))
+	s.taskKindStagger.Store(clamp(kindStagger))
+	s.taskAccountDelay.Store(clamp(accountDelay))
+	s.taskAccountJitter.Store(clamp(accountJitter))
+}
+
+func (s *Scheduler) taskSlotJitterDur() time.Duration   { return time.Duration(s.taskSlotJitter.Load()) }
+func (s *Scheduler) taskKindStaggerDur() time.Duration  { return time.Duration(s.taskKindStagger.Load()) }
+func (s *Scheduler) taskAccountDelayDur() time.Duration { return time.Duration(s.taskAccountDelay.Load()) }
+func (s *Scheduler) taskAccountJitterDur() time.Duration {
+	return time.Duration(s.taskAccountJitter.Load())
+}
+
+// jitterCap 返回 [0, cap) 内的随机时长；cap<=0 返回 0。
+func jitterCap(cap time.Duration) time.Duration {
+	if cap <= 0 {
+		return 0
+	}
+	return time.Duration(time.Now().UnixNano() % int64(cap))
+}
+
+// accountPacingDelay 账号间等待：基础间隔 + [0, jitter) 随机附加。
+func (s *Scheduler) accountPacingDelay() time.Duration {
+	d := s.taskAccountDelayDur()
+	if j := s.taskAccountJitterDur(); j > 0 {
+		d += jitterCap(j)
+	}
+	return d
 }
 
 // ExpiringSoonWindow 返回当前快过期路由窗口（读取时与热配置写在 schedMu 下同步）。
@@ -455,6 +511,12 @@ func (s *Scheduler) Run(ctx context.Context) {
 			if !awaitWakeupGrace(ctx, next) {
 				return // ctx 取消：放弃本批，优雅退出
 			}
+			// 整点启动随机延迟（[0, task_slot_jitter)）：避免所有部署在整点同一秒起跑。
+			if d := s.taskSlotJitterDur(); d > 0 {
+				if !sleepCtx(ctx, jitterCap(d)) {
+					return
+				}
+			}
 			// 唤醒时全部并行派发：每类一个 goroutine，慢任务族（如活跃上报
 			// 多号 × 间隔 ≈ 数分钟睡眠）不再阻塞同槽其他任务族；返回前等全部
 			// 任务收尾（下一轮 nextWake 照旧从"现在"起算，多轮重叠的风险与
@@ -474,25 +536,33 @@ func (s *Scheduler) Run(ctx context.Context) {
 func (s *Scheduler) runBatch(ctx context.Context, kinds []taskKind) {
 	window, _ := s.spreadSettings()
 	if window > 0 {
-		for _, k := range kinds {
+		for i, k := range kinds {
 			if !s.kindRunning[k].CompareAndSwap(false, true) {
 				log.Printf("schedule: %s 上一批仍在窗口内执行，跳过本次派发", taskKindName(k))
 				continue
 			}
-			go func(k taskKind) {
+			delay := time.Duration(i) * s.taskKindStaggerDur()
+			go func(k taskKind, delay time.Duration) {
 				defer s.kindRunning[k].Store(false)
+				if delay > 0 && !sleepCtx(ctx, delay) {
+					return
+				}
 				s.dispatch(ctx, k, true)
-			}(k)
+			}(k, delay)
 		}
 		return
 	}
 	var wg sync.WaitGroup
-	for _, k := range kinds {
+	for i, k := range kinds {
+		delay := time.Duration(i) * s.taskKindStaggerDur()
 		wg.Add(1)
-		go func(k taskKind) {
+		go func(k taskKind, delay time.Duration) {
 			defer wg.Done()
+			if delay > 0 && !sleepCtx(ctx, delay) {
+				return
+			}
 			s.dispatch(ctx, k, false)
-		}(k)
+		}(k, delay)
 	}
 	wg.Wait()
 }
@@ -582,8 +652,13 @@ func (s *Scheduler) runCheckin(ctx context.Context, spread bool) {
 		plan = s.planSpread(taskCheckin, uids)
 	}
 	list = plan.order(list)
-	for _, st := range list {
+	for i, st := range list {
 		plan.wait(st.UID)
+		if i > 0 {
+			if !sleepCtx(ctx, s.accountPacingDelay()) {
+				return
+			}
+		}
 		if st.Disabled && !includeDisabled {
 			continue
 		}
@@ -786,8 +861,13 @@ func (s *Scheduler) runKeepalive(spread, selective bool) {
 		plan = s.planSpread(taskKeepalive, uids)
 	}
 	list = plan.order(list)
-	for _, st := range list {
+	for i, st := range list {
 		plan.wait(st.UID)
+		if i > 0 {
+			if d := s.accountPacingDelay(); d > 0 {
+				time.Sleep(d)
+			}
+		}
 		if st.Disabled && !includeDisabled {
 			continue
 		}

@@ -36,7 +36,7 @@ import (
 )
 
 // appVersion 网关版本（fork 版：面板 + 任务体系），透出到 /panel/api/overview。
-const appVersion = "1.28.22-panel"
+const appVersion = "1.29.0-panel"
 
 // insecureKeyWarning 空 api_key = 完全不鉴权（httpauth.VerifyBearer 对空 key 恒放
 // 行），样例占位符 test_key = 人尽皆知的弱密钥；叠加非回环监听（缺省 ":7863" 绑
@@ -235,6 +235,10 @@ func main() {
 		GrowthHours:                cfg.Schedule.GrowthHours,
 		AccountSpreadMinutes:       cfg.Schedule.AccountSpreadMinutes,
 		AccountSpreadMinGapSeconds: cfg.Schedule.AccountSpreadMinGapSeconds,
+		TaskSlotJitter:             cfg.TaskSlotJitterDur,
+		TaskKindStagger:            cfg.TaskKindStaggerDur,
+		TaskAccountDelay:           cfg.TaskAccountDelayDur,
+		TaskAccountJitter:          cfg.TaskAccountJitterDur,
 		// 快过期积分优先消耗：签到/余额刷新按此窗口分桶（issue:积分过期）。
 		ExpiringSoonWindow: cfg.ExpiringSoonDur,
 		CheckinDisabled:    !cfg.Schedule.CheckinEnabled,
@@ -639,6 +643,7 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 	_ = p.SetScheduling(newCfg.Pool.Strategy, newCfg.Pool.AccountOrder)
 	sch.SetExpiringSoonWindow(newCfg.ExpiringSoonDur)
 	sch.SetKeepaliveRefreshWindow(newCfg.KeepaliveRefreshWindowDur)
+	sch.SetTaskPacing(newCfg.TaskSlotJitterDur, newCfg.TaskKindStaggerDur, newCfg.TaskAccountDelayDur, newCfg.TaskAccountJitterDur)
 	sch.Reconfigure(
 		newCfg.Schedule.CheckinHours, newCfg.Schedule.TravelHours,
 		newCfg.Schedule.ActivityHours, newCfg.Schedule.KeepaliveHours, newCfg.Schedule.BlackcatHours,

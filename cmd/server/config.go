@@ -108,6 +108,15 @@ type Config struct {
 		// AccountSpreadMinGapSeconds 摊开后的最小账号间隔（秒）。只做冲突兜底，
 		// 不是等距：先随机、落在间隔内的后者才往后推。0 = 不设下限。
 		AccountSpreadMinGapSeconds int `json:"account_spread_min_gap_seconds"`
+		// TaskSlotJitter / TaskKindStagger / TaskAccountDelay / TaskAccountJitter：
+		// 时间指纹打散（时长字符串，如 "5m"/"10s"/"2s"/"3s"；"0" 关闭该项）：
+		//   - 整点任务启动随机延迟上限（[0, 值)）；
+		//   - 同槽多类任务按顺序错开的基础间隔；
+		//   - 后台任务账号之间的固定间隔 + 随机附加上限。
+		TaskSlotJitter    string `json:"task_slot_jitter"`
+		TaskKindStagger   string `json:"task_kind_stagger"`
+		TaskAccountDelay  string `json:"task_account_delay"`
+		TaskAccountJitter string `json:"task_account_jitter"`
 		// CheckinEnabled/TravelEnabled/ActivityEnabled/KeepaliveEnabled/BlackcatEnabled 显式禁用开关（缺省 true）。
 		//
 		// 为什么用独立 bool 而不是空数组/哨兵值表意"禁用"：
@@ -329,6 +338,12 @@ type Config struct {
 	ExpiringSoonDur        time.Duration `json:"-"`
 	// KeepaliveRefreshWindowDur 解析后的周期保活临期窗口；空回落 168h，<=0 报错。
 	KeepaliveRefreshWindowDur time.Duration `json:"-"`
+	// TaskSlotJitterDur / TaskKindStaggerDur / TaskAccountDelayDur / TaskAccountJitterDur
+	// 解析后的任务打散时长；空回落默认值，非法/负值 fail fast。
+	TaskSlotJitterDur    time.Duration `json:"-"`
+	TaskKindStaggerDur   time.Duration `json:"-"`
+	TaskAccountDelayDur  time.Duration `json:"-"`
+	TaskAccountJitterDur time.Duration `json:"-"`
 	// CostExploreIntervalDur 解析后的 costTier 探索窗口（issue #136）；0 = 关停。
 	CostExploreIntervalDur time.Duration `json:"-"`
 	// BalanceWindowDur 解析后的窗口用量调度窗口；0 = 关停。
@@ -376,6 +391,10 @@ func Default() *Config {
 	// 周期保活临期窗口默认 7 天：排程保活只刷新一周内到期的凭证，其余账号不动
 	// （350+ 号场景每天全量轮换 refresh token 既没必要也放大风控面）。
 	c.Schedule.KeepaliveRefreshWindow = "168h"
+	c.Schedule.TaskSlotJitter = "5m"
+	c.Schedule.TaskKindStagger = "10s"
+	c.Schedule.TaskAccountDelay = "2s"
+	c.Schedule.TaskAccountJitter = "3s"
 	c.Schedule.BlackcatHours = []int{23}
 	c.Schedule.GrowthHours = []int{1}
 	// 分钟级周期任务的人味化抖动默认 ±15%：余额刷新（5 分钟基准）落在 255~345s、
@@ -782,6 +801,31 @@ func (c *Config) normalize() error {
 	}
 	if c.KeepaliveRefreshWindowDur <= 0 {
 		return fmt.Errorf("schedule.keepalive_refresh_window: %q 必须为正时长（如 168h）", c.Schedule.KeepaliveRefreshWindow)
+	}
+	// 任务时间指纹打散：空回落默认值；非法或负值 fail fast（拼错静默变 0 会让打散失效）。
+	for _, item := range []struct {
+		name, fallback string
+		raw            *string
+		dst            *time.Duration
+	}{
+		{"schedule.task_slot_jitter", "5m", &c.Schedule.TaskSlotJitter, &c.TaskSlotJitterDur},
+		{"schedule.task_kind_stagger", "10s", &c.Schedule.TaskKindStagger, &c.TaskKindStaggerDur},
+		{"schedule.task_account_delay", "2s", &c.Schedule.TaskAccountDelay, &c.TaskAccountDelayDur},
+		{"schedule.task_account_jitter", "3s", &c.Schedule.TaskAccountJitter, &c.TaskAccountJitterDur},
+	} {
+		v := strings.TrimSpace(*item.raw)
+		if v == "" {
+			v = item.fallback
+			*item.raw = v
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return fmt.Errorf("%s: %w", item.name, err)
+		}
+		if d < 0 {
+			return fmt.Errorf("%s: %q 不能为负值（0 = 关闭）", item.name, v)
+		}
+		*item.dst = d
 	}
 	if len(c.Schedule.BlackcatHours) == 0 {
 		c.Schedule.BlackcatHours = []int{23}

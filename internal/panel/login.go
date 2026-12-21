@@ -11,6 +11,7 @@ package panel
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -199,13 +200,38 @@ func doJSON(method, fullURL string, extra map[string]string, body io.Reader, sit
 	return nil, 0, lastErr
 }
 
+// loginRequestTimeout 国内版官方桌面端登录节奏：auth/state 8 秒、auth/token 4 秒、
+// login/account 4 秒；其他情况不设（仍受 loginHTTP 总超时兜底）。
+func loginRequestTimeout(fullURL string, site loginsite.Site) time.Duration {
+	if site.Realm != loginsite.RealmCN {
+		return 0
+	}
+	switch {
+	case strings.Contains(fullURL, "/v2/plugin/auth/state"):
+		return 8 * time.Second
+	case strings.Contains(fullURL, "/v2/plugin/auth/token"), strings.Contains(fullURL, "/v2/plugin/login/account"):
+		return 4 * time.Second
+	}
+	return 0
+}
+
 // doJSONOnce 单次尝试（不做重试）。
 func doJSONOnce(method, fullURL string, extra map[string]string, payload []byte, site loginsite.Site) (json.RawMessage, int, error) {
 	var rdr io.Reader
 	if payload != nil {
 		rdr = bytes.NewReader(payload)
 	}
-	req, err := http.NewRequest(method, fullURL, rdr)
+	var (
+		req *http.Request
+		err error
+	)
+	if timeout := loginRequestTimeout(fullURL, site); timeout > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		req, err = http.NewRequestWithContext(ctx, method, fullURL, rdr)
+	} else {
+		req, err = http.NewRequest(method, fullURL, rdr)
+	}
 	if err != nil {
 		return nil, 0, err
 	}
@@ -336,13 +362,26 @@ func (p *Panel) loginPoll(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 完成：取 uid/nickname（失败不阻塞，仅缺展示名）。
-	var acct struct {
+	// 上游 12151（账号信息未就绪）时按官方节奏最多再试 5 次（每次间隔 1 秒）。
+	type loginAccountInfo struct {
 		UID          string `json:"uid"`
 		EnterpriseID string `json:"enterpriseId"`
 		Nickname     string `json:"nickname"`
 	}
-	if acctRaw, _, err := doJSON(http.MethodGet, epAcct+state, accountHeaders(site, tok.AccessToken), nil, site); err == nil {
-		_ = json.Unmarshal(acctRaw, &acct)
+	var acct loginAccountInfo
+	for attempt := 0; attempt < 6; attempt++ {
+		acctRaw, _, err := doJSON(http.MethodGet, epAcct+state, accountHeaders(site, tok.AccessToken), nil, site)
+		var cand loginAccountInfo
+		if err == nil && json.Unmarshal(acctRaw, &cand) == nil && cand.UID != "" {
+			acct = cand
+			break
+		}
+		var envErr *loginEnvelopeError
+		retryable := err == nil || (errors.As(err, &envErr) && envErr.Code == loginsite.CodeRetryFetchAccount)
+		if !retryable || attempt == 5 {
+			break
+		}
+		time.Sleep(time.Second)
 	}
 	if acct.UID == "" {
 		writeErr(w, http.StatusBadGateway, "login done but no uid（token 已发但账号信息获取失败，请重试）")

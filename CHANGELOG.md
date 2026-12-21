@@ -1,10 +1,24 @@
-## v1.28.22
+## v1.29.0
 
 ### 修复
 
-- **添加账号默认登录站点改为国内（workbuddy.cn）**：登录站点单选顺序调整为
-  国内（workbuddy.cn）→ 国内（codebuddy.cn）→ 国际（workbuddy.ai），默认选中 workbuddy.cn；
-  与 yreidev 1.16 登录口径一致（该站 `www.workbuddy.cn` 三端点实签正常）。国内仍是两个入口。
+- **刷新凭证即刷即存**：`/v2/plugin/auth/token/refresh` 拿到新 accessToken / refreshToken 后立即写回内存并原子落盘，
+  不再依赖调用方随后 `SaveAtomicRetry`；消除「刷新成功到写盘之间进程退出或写盘失败 → 磁盘仍是旧 RT →
+  重启后重放旧 RT 被上游 `12153` 吊销整条凭证链」的窗口。
+- **异常响应也保存已轮换的 refreshToken**：刷新响应缺新 accessToken 或 accessToken 未变化、但上游已下发新 refreshToken 时，
+  同样写回并落盘新 RT，避免旧 RT 重放触发 12153。
+- **磁盘凭证采纳加到期时间单调守卫**：刷新失败采纳磁盘凭证时，磁盘到期时间早于内存的旧凭证不采纳，防止内存倒退回旧 RT。
+- **国内登录请求对齐官方桌面端**：`auth/state`、`auth/token`、`login/account` 改走 `https://www.workbuddy.cn`；
+  登录请求补 `X-Requested-With: XMLHttpRequest`，`auth/state` 补设备画像头 `X-Device-Id` / `X-Channel-Device-Id`
+  （同一 UUIDv4）与 `X-Device-Name`；国内三端点超时分别为 8s / 4s / 4s；取账号遇 `12151` 最多重试 5 次（间隔 1s）。
+- **添加账号默认登录站点改为国内（workbuddy.cn）**：登录站点顺序调整为 国内（workbuddy.cn）→ 国内（codebuddy.cn）→
+  国际（workbuddy.ai），默认选中 workbuddy.cn。国内仍是两个入口。
+
+### 新增
+
+- **任务时间打散参数**（`schedule`）：`task_slot_jitter`（默认 5m，整点任务启动随机延迟上限）、
+  `task_kind_stagger`（默认 10s，同槽多类任务按序错峰间隔）、`task_account_delay` + `task_account_jitter`
+  （默认 2s + 3s，签到 / Token 保活等任务账号间固定间隔 + 随机附加）；支持热更新，非法或负值配置报错。
 
 ## v1.28.21（2026-12-19）
 

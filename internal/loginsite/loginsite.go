@@ -91,7 +91,7 @@ type Site struct {
 var (
 	siteCN = Site{
 		ID: SiteCN, Realm: RealmCN,
-		API: "https://copilot.tencent.com", Origin: "https://www.workbuddy.cn",
+		API: "https://www.workbuddy.cn", Origin: "https://www.workbuddy.cn",
 		Platform:  "workbuddy",
 		UserAgent: "WorkBuddy/" + ClientVersionWorkBuddyCN + " WorkBuddy/" + ClientVersionWorkBuddyCN + " CLI/" + ClientVersionBuiltinCLICN,
 		Domain:    "www.workbuddy.cn",
@@ -201,12 +201,17 @@ func BaseForDomain(domain string) string {
 // —— 真机三端点都不发浏览器痕迹。端点差异见 HeadersForState / Token / Account。
 func (s Site) EndpointHeaders() map[string]string {
 	return map[string]string{
-		"Accept":       "application/json, text/plain, */*",
-		"User-Agent":   s.userAgent(),
-		"X-Product":    "SaaS",
-		"X-Request-ID": newTraceID(),
+		"Accept":           "application/json, text/plain, */*",
+		"User-Agent":       s.userAgent(),
+		"X-Product":        "SaaS",
+		"X-Request-ID":     newTraceID(),
+		"X-Requested-With": "XMLHttpRequest",
 	}
 }
+
+// loginDeviceName 国内版 5.13.1 起 auth/state 附加的 X-Device-Name（官方按 macOS 设备画像发送，
+// 取不到真实主机名时用固定画像；值做 PathEscape）。国际版不发。
+const loginDeviceName = "MacBook Pro"
 
 // newTraceID 生成 32 hex 纯随机请求 ID（真机 X-Request-ID 形态）。
 func newTraceID() string {
@@ -259,6 +264,14 @@ func (s Site) HeadersForState(deviceToken string) map[string]string {
 	}
 	if deviceToken != "" {
 		h["X-Device-Token"] = deviceToken
+	}
+	// 国内版桌面端 5.13.1 起 auth/state 另带设备画像头（同一登录内两条 Device-Id 一致）：
+	// 上游把 X-Device-Id 写进签发令牌的 device_id claim（实测）。
+	if s.Platform == "workbuddy" {
+		devID := NewLoginSessionID()
+		h["X-Device-Id"] = devID
+		h["X-Channel-Device-Id"] = devID
+		h["X-Device-Name"] = url.PathEscape(loginDeviceName)
 	}
 	return h
 }
