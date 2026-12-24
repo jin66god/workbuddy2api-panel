@@ -824,6 +824,7 @@ func (p *Pool) statusOf(uid string, e *entry) Status {
 		InFlightMax:          p.inFlightLimit(e),
 		BreakerFails:         e.fails,
 		BreakerUntil:         e.breakerUntil,
+		LastLiveness:         e.liveness,
 	}
 	// Reason / Until 只在冷却或禁用仍生效时透出（issue #171 问题一）：软冷却到期后
 	// until/cool_kind/reason 三个字段仍留在内存与 state.json 里（只有再次冷却、禁用或

@@ -542,3 +542,84 @@ func TestMarkupRepairDisabled(t *testing.T) {
 		}
 	}
 }
+
+// TestMarkupRepairOrphanClosingTags 块外出现无配对开始标签的孤立闭合标记时剥离并单独计入
+// Orphan，跨任意分片边界一致，半截前缀仍原样回吐。
+func TestMarkupRepairOrphanClosingTags(t *testing.T) {
+	orphan := "\n" + markupInvokeClose + "\n" + markupClose
+
+	r := NewMarkupRepair(testTools, true)
+	out, calls := r.Feed(orphan)
+	out += r.Flush()
+	if len(calls) != 0 || out != "\n\n" {
+		t.Fatalf("纯孤立闭合标记剥离结果错误: calls=%d out=%q", len(calls), out)
+	}
+	if r.Orphan() != 2 || !r.OrphanOnly() {
+		t.Fatalf("计数错误: orphan=%d orphanOnly=%v", r.Orphan(), r.OrphanOnly())
+	}
+
+	withProse := "检查完毕。\n" + markupParamClose + "\n" + markupInvokeClose + "\n" + markupClose + "\n收尾。"
+	wantProse := "检查完毕。\n\n\n\n收尾。"
+	byByte := make([]string, 0, len(withProse))
+	for i := 0; i < len(withProse); i++ {
+		byByte = append(byByte, withProse[i:i+1])
+	}
+	var step7 []string
+	for i := 0; i < len(withProse); i += 7 {
+		end := i + 7
+		if end > len(withProse) {
+			end = len(withProse)
+		}
+		step7 = append(step7, withProse[i:end])
+	}
+	for name, chunks := range map[string][]string{"whole": {withProse}, "byByte": byByte, "step7": step7} {
+		rp := NewMarkupRepair(nil, true)
+		var got strings.Builder
+		for _, ch := range chunks {
+			em, cs := rp.Feed(ch)
+			if len(cs) != 0 {
+				t.Fatalf("%s: 不应产出调用: %v", name, cs)
+			}
+			got.WriteString(em)
+		}
+		got.WriteString(rp.Flush())
+		if got.String() != wantProse {
+			t.Fatalf("%s: 透出不一致\nwant %q\ngot  %q", name, wantProse, got.String())
+		}
+		if rp.Orphan() != 3 || rp.OrphanOnly() {
+			t.Fatalf("%s: 含可见正文时 orphan=%d orphanOnly=%v", name, rp.Orphan(), rp.OrphanOnly())
+		}
+	}
+
+	partial := "说明" + markupInvokeClose[:len(markupInvokeClose)-3]
+	rp := NewMarkupRepair(nil, true)
+	em, _ := rp.Feed(partial)
+	em += rp.Flush()
+	if em != partial || rp.Orphan() != 0 {
+		t.Fatalf("半截闭合标记应原样回吐: got=%q orphan=%d", em, rp.Orphan())
+	}
+
+	onlyResp := aggregatedResponse(orphan, "stop")
+	mrOnly := RepairAggregatedResponse(onlyResp, testTools, true)
+	if !mrOnly.OrphanOnly() || mrOnly.Orphan() != 2 {
+		t.Fatalf("非流式纯孤立标记判定错误: orphan=%d only=%v", mrOnly.Orphan(), mrOnly.OrphanOnly())
+	}
+
+	proseResp := aggregatedResponse("结论如下\n"+markupInvokeClose+"\n"+markupClose, "stop")
+	mrProse := RepairAggregatedResponse(proseResp, testTools, true)
+	if mrProse.Orphan() != 2 || mrProse.OrphanOnly() {
+		t.Fatalf("非流式带正文判定错误: orphan=%d only=%v", mrProse.Orphan(), mrProse.OrphanOnly())
+	}
+	gotContent := proseResp["choices"].([]any)[0].(map[string]any)["message"].(map[string]any)["content"]
+	if gotContent != "结论如下\n\n" {
+		t.Fatalf("非流式净化后正文错误: %q", gotContent)
+	}
+
+	withCalls := aggregatedResponse(orphan, "stop")
+	withCalls["choices"].([]any)[0].(map[string]any)["message"].(map[string]any)["tool_calls"] = []any{
+		map[string]any{"id": "call_1", "type": "function", "function": map[string]any{"name": "exec_command", "arguments": "{}"}},
+	}
+	if RepairAggregatedResponse(withCalls, testTools, true).OrphanOnly() {
+		t.Fatal("已有原生 tool_calls 时不得判为 OrphanOnly")
+	}
+}

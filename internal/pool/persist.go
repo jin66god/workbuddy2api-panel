@@ -192,6 +192,7 @@ func (p *Pool) applyAccountsLocked(accounts map[string]stateAccount) {
 			renewDeadAt:              timeOrZeroPtr(s.RenewDeadAt),
 			authRejectedAt:           timeOrZeroPtr(s.AuthRejectedAt),
 			consecutiveFails:         s.ConsecutiveFails,
+			liveness:                 s.Liveness,
 		}
 		// 到期快照按当前时刻惰性清洗：已过期、零剩余或超出总余额的脏数据不恢复。
 		if e.creditsExpiring < 0 {
@@ -344,6 +345,10 @@ func (p *Pool) stateOverviewLocked() stateFile {
 			CreditsEarliestExpiry:    e.creditsEarliestExpiry,
 			CreditsEarliestRemaining: e.creditsEarliestRemaining,
 			CreditsExpiryBuckets:     append([]ExpiryBucket(nil), e.expiryBuckets...),
+		}
+		if e.liveness != nil {
+			lv := *e.liveness
+			s.Liveness = &lv
 		}
 		// 冷却域（until/cool_kind/reason）：仅未过期才落盘（issue #171 问题一）。
 		// 过期残留会把历史 429 文案写进 state.json 并在重启后复活成「假冷却」；

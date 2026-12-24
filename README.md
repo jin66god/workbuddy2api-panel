@@ -486,6 +486,8 @@ curl -s http://localhost:7863/v1/search/messages \
 | `schedule.blackcat_hours` | `[23]` | 每日本地时区整点夜猫子补足（23:00–08:00 计数窗口） |
 | `schedule.balance_refresh_jitter_permill` | `150` | 余额刷新间隔抖动（千分比，0–500）：`150` = ±15%，5 分钟基准落在 255~345s，并把各账号请求在该窗口内摊开，避免「整点全池齐射」；`0` = 固定间隔 |
 | `schedule.task_sweep_jitter_permill` | `150` | 补领清扫间隔抖动（千分比，0–500）：`150` = ±15%，15 分钟基准落在 765~1035s；`0` = 固定间隔 |
+| `schedule.liveness_enabled` | `true` | 定时测活：每 `liveness_minutes` 分钟给「整个号在限流冷却、熔断或连败降权中」的账号发一条最短真实对话，测通就提前恢复；`false` 关闭 |
+| `schedule.liveness_minutes` | `30` | 定时测活间隔（分钟）；`<=0` 回落 30 |
 | `schedule.night_account_cap` | `0` | 夜猫子参与上限：>0 时只让积分最高的前 N 个账号参加（其余号夜间静默），`0` = 不限；白天签到 / 旅行 / 成长仍全池 |
 | `schedule.checkin_enabled` | `true` | 签到总开关；`false` 真正关闭 |
 | `schedule.travel_enabled` | `true` | 猫猫旅行总开关（独立于签到） |
@@ -890,6 +892,8 @@ baseURL 指向 `<网关>/v1/search`，即可零代码接入本网关的搜索能
 > **上游未实现的参数不要暴露给用户**：实测 `allowed_domains`、`freshness`、
 > `blocked_domains`（折成 `(-site:)` 拼进 query）在服务端均**静默失效**——传了不报错也
 > 不生效。本端点因此不接受这三个字段，避免调用方产生「已过滤」的错误预期。
+
+**定时测活**（`schedule.liveness_enabled`，缺省开启）：每 `schedule.liveness_minutes`（缺省 30）分钟检查一遍整个号处于限流冷却、熔断或连败降权中的账号，逐个发一条最短的真实对话（`max_tokens=16`），测通就清除冷却 / 熔断标记并提前恢复；余额不足（有余额刷新管）、只是某个模型限额、禁用与暂停选号的账号不测。面板账号行有「测活」按钮（单号立即等结果）、工具栏有「全部测活」按钮（后台跑），结果记在账号的「上次测活」，重启不丢。测活会真实走 chat 链路并可能扣一点积分，不想要就在配置页关掉。
 
 **余额后台刷新**（`schedule.balance_refresh_enabled`，缺省开启）：每 `balance_refresh_minutes`（缺省 5）分钟并发查询全部账号余额并更新池内积分——两次签到时点之间 credits 保持新鲜，余额恢复的冷却账号也会自动解冻（语义同签到，但不做签到不刷 token）。面板「立即刷新」按钮也是全量刷余额；5 秒自动轮询只读内存，不打上游。间隔带 ±15% 稳定抖动（`schedule.balance_refresh_jitter_permill`，缺省 `150`），并把各账号请求在抖动窗口内摊开：同出口 IP 上「精确每 5 分钟全池同时刷新」是最容易识别的机器人形状。
 

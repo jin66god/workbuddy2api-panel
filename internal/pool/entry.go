@@ -168,6 +168,8 @@ type Status struct {
 	InFlightMax  int       `json:"in_flight_max"`
 	BreakerFails int       `json:"breaker_fails"`
 	BreakerUntil time.Time `json:"breaker_until,omitempty"`
+	// LastLiveness 最近一次测活的结果；没测过为 nil。
+	LastLiveness *LivenessResult `json:"last_liveness,omitempty"`
 }
 
 // ModelCostStatus 单个 (账号, 模型) 的成本台账行（P1-anti-monopoly 可观测性）。
@@ -329,6 +331,8 @@ type entry struct {
 	// 持久化（stateAccount.ModelCosts，P1-anti-monopoly）：重启后成本知识保留；
 	// 落盘/恢复按 modelCostTTL 惰性过滤，陈旧观测不复活。
 	modelCost map[string]modelCostEntry
+	// liveness 最近一次测活的结果（Status.LastLiveness），持久化；nil = 没测过。
+	liveness *LivenessResult
 	// inFlight 单账号在途请求数（运行态，不持久化）。用 atomic 避免 Pick 热路径拿写锁。
 	inFlight atomic.Int64
 }
@@ -557,6 +561,8 @@ type stateAccount struct {
 	// 不生效（会序列化成 0001-01-01T00:00:00Z）；指针 nil 才能真正被 omitempty 省略，
 	// 与落盘"过期不写"的口径一致。
 	BreakerUntil *time.Time `json:"breaker_until,omitempty"`
+	// Liveness 最近一次测活的结果（entry.liveness 同源），持久化到 state.json。
+	Liveness *LivenessResult `json:"liveness,omitempty"`
 	// RetryCount 已熔断次数（指数退避的指数）。持久化以保留"越熔越长"的退避累积——
 	// 重启归零会让反复熔断只从最小退避开始。恢复时若 BreakerUntil 已过期则归零。
 	RetryCount int `json:"retry_count,omitempty"`

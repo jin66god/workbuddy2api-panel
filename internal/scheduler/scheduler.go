@@ -139,8 +139,18 @@ type Scheduler struct {
 
 	// balanceStarted/sweepStarted 保证周期循环只起一次：Start* 可被 main 与热重载重复
 	// 调用，间隔热改统一走 Set*Interval，不重复起 goroutine。
-	balanceStarted atomic.Bool
-	sweepStarted   atomic.Bool
+	balanceStarted  atomic.Bool
+	sweepStarted    atomic.Bool
+	livenessStarted atomic.Bool
+
+	// 测活（liveness.go）：livenessFn 由 main 在 server 建好后接上；livenessInterval 定时
+	// 测活间隔（纳秒，0=暂停），rearmLiveness 是它的重算通知；livenessRunning 保证全部
+	// 测活和定时测活同时只跑一批。
+	livenessMu       sync.Mutex
+	livenessFn       LivenessFunc
+	livenessInterval atomic.Int64
+	rearmLiveness    chan struct{}
+	livenessRunning  atomic.Bool
 
 	// 任务时间指纹打散参数（时间纳秒，atomic 热更新）。
 	taskSlotJitter    atomic.Int64
@@ -175,6 +185,7 @@ func New(cfg Config) *Scheduler {
 		rearmSchedule: make(chan struct{}, 1),
 		rearmBalance:  make(chan struct{}, 1),
 		rearmSweep:    make(chan struct{}, 1),
+		rearmLiveness: make(chan struct{}, 1),
 	}
 	s.SetTaskPacing(cfg.TaskSlotJitter, cfg.TaskKindStagger, cfg.TaskAccountDelay, cfg.TaskAccountJitter)
 	return s
@@ -194,9 +205,13 @@ func (s *Scheduler) SetTaskPacing(slotJitter, kindStagger, accountDelay, account
 	s.taskAccountJitter.Store(clamp(accountJitter))
 }
 
-func (s *Scheduler) taskSlotJitterDur() time.Duration   { return time.Duration(s.taskSlotJitter.Load()) }
-func (s *Scheduler) taskKindStaggerDur() time.Duration  { return time.Duration(s.taskKindStagger.Load()) }
-func (s *Scheduler) taskAccountDelayDur() time.Duration { return time.Duration(s.taskAccountDelay.Load()) }
+func (s *Scheduler) taskSlotJitterDur() time.Duration { return time.Duration(s.taskSlotJitter.Load()) }
+func (s *Scheduler) taskKindStaggerDur() time.Duration {
+	return time.Duration(s.taskKindStagger.Load())
+}
+func (s *Scheduler) taskAccountDelayDur() time.Duration {
+	return time.Duration(s.taskAccountDelay.Load())
+}
 func (s *Scheduler) taskAccountJitterDur() time.Duration {
 	return time.Duration(s.taskAccountJitter.Load())
 }

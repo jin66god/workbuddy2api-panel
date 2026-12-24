@@ -2362,6 +2362,8 @@ func normalizeModelRate(raw string) string {
 
 // effectiveModelRate 返回模型当前生效倍率：有机器可读优惠时取折扣价，
 // 否则取牌价；两者均缺省时为空。
+func EffectiveModelRate(mi ModelInfo) string { return effectiveModelRate(mi) }
+
 func effectiveModelRate(mi ModelInfo) string {
 	if mi.PromoFactor != nil && strings.TrimSpace(mi.PromoCredits) != "" {
 		return normalizeModelRate(mi.PromoCredits)

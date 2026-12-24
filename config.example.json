@@ -61,6 +61,8 @@
     "blackcat_enabled": true,
     "balance_refresh_enabled": true,
     "balance_refresh_minutes": 5,
+    "liveness_enabled": true,
+    "liveness_minutes": 30,
     "include_disabled_in_tasks": false
   },
   "global": {

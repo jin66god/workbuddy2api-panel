@@ -887,6 +887,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// bareModel 用于选号/粘性/出站 body 重写（前缀是网关侧路由协议，上游只认裸名）。
 	// 裸名 → ("cn", 原串)，CN 现状零回归。
 	realm, bareModel := resolveModel(peek.Model)
+	// 测活（见 liveness.go）：钉死一个号只试一次，域跟着那个号走（模型名带它的域前缀），
+	// 不跨域、不看 models.hidden、不碰会话粘性。
+	pinned := livenessFrom(r.Context())
 	modelRate := ""
 	if h.cfg.Upstream != nil {
 		modelRate = h.cfg.Upstream.ModelRate(realm, bareModel)
@@ -915,7 +918,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	// models.hidden 黑名单：点名调用直接拒绝，不打上游、不占选号。
 	// 与 /v1/models 的列表过滤对称（只藏列表不够，知道名字仍可硬调）。
-	if _, hide := h.loadLive().HiddenModels[realm+":"+bareModel]; hide {
+	if _, hide := h.loadLive().HiddenModels[realm+":"+bareModel]; hide && pinned == "" {
 		writeOpenAIErrorHint(w, http.StatusBadRequest, "model_unavailable",
 			"model is hidden by gateway configuration, try another model", "")
 		st.status = http.StatusBadRequest
@@ -967,8 +970,12 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if bindKey == "" {
 		bindKey = session.DeriveCacheKey(body)
 	}
+	if pinned != "" {
+		// 测活不碰会话粘性和出站会话 id 的记录：一句「hi」不能和以「hi」开头的真实对话串到一起。
+		sessKey, bindKey = "", ""
+	}
 	stickyUID := ""
-	if h.cfg.Session != nil && bindKey != "" {
+	if pinned == "" && h.cfg.Session != nil && bindKey != "" {
 		// 按模型解析：绑定号在**当前模型**被 6004 限额时视为不可用 → 重新分配，
 		// 而不是钉在限额号上反复失败（"限额后换不动号"的正解）。
 		resolve := h.cfg.Session.ResolveForModel
@@ -983,7 +990,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 上次吃到前缀缓存的号。命中率按账号隔离，换号等于把几十万 token 前缀全部重算。
 	// 这里只填候选：号不可用时下面 PickByUIDForModel 返回 nil → 解绑 → 普通轮换，
 	// 既有选号语义完全不变。
-	if stickyUID == "" && bindKey != "" {
+	if pinned == "" && stickyUID == "" && bindKey != "" {
 		if uid := h.cacheAff.recall(bindKey); uid != "" {
 			stickyUID = uid
 		}
@@ -1206,7 +1213,15 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 		// 选号：粘性号优先（PickByUIDForModel 已校验该模型可用性 + 在途未满），否则普通轮换。
 		var acct *auth.Auth
-		if paramInvalidRetryUID != "" {
+		if pinned != "" {
+			// 测活：不管冷却、禁用，就用这个号，失败了也不换号。
+			if acct = h.cfg.Pool.AuthByUID(pinned); acct == nil || i > 0 {
+				if acct == nil {
+					lastErr = fmt.Errorf("account %s not available", pinned)
+				}
+				break
+			}
+		} else if paramInvalidRetryUID != "" {
 			// 11133 偶发重试：钉死同号（不走 sticky / tried 路径）。该号若已不可用
 			// （冷却 / 在途占满 / 模型限额）→ PickByUIDForModel 返回 nil，下面照常回落常规选号。
 			acct = h.cfg.Pool.PickByUIDForModel(paramInvalidRetryUID, bareModel)
@@ -1291,6 +1306,11 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 		// 占用在途名额：Pick 已跳过满额账号，此处 CAS 兜底并发抢名额的竞态。
 		if !h.cfg.Pool.Acquire(acct.UID) {
+			if pinned != "" {
+				// 测活不等名额：这个号在途已满，说明正在接请求，回 503 让人稍后再测。
+				lastErr = fmt.Errorf("account is at its in-flight limit, test again later")
+				break
+			}
 			// 若被抢的正是粘性号，立即解绑并回落普通轮换，避免下一轮仍撞同一个
 			// 满载粘性号再浪费一次 PickByUID 往返（语义与 fail()/PickByUID-nil 的解绑一致）。
 			if stickyUID != "" && acct.UID == stickyUID {
@@ -1799,6 +1819,15 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				st.status = http.StatusBadGateway
 				st.outcome = reqlog.OutcomeStreamError
 				log.Printf("WARN: [server] stream acct=%s model=%s: empty upstream stream (200+0 frames)", logfmt.Label(acct.UID, acct.Nickname), bareModel)
+			case upstream.IsOrphanMarkupError(sErr):
+				// 上游只吐出孤立的 DSML 闭合标记（剥离后既无可见正文也无任何 tool_calls）：
+				// StreamHint 已在流尾写 error 帧（Responses 翻成 response.failed，Anthropic
+				// 翻成 error），防止客户端回合静默空转；此处记为 stream_error 供面板排障，
+				// 但不冷却账号（属模型偶发长上下文截断幻觉，非账号限流或失效）。
+				st.status = http.StatusBadGateway
+				st.outcome = reqlog.OutcomeStreamError
+				log.Printf("WARN: [server] stream acct=%s model=%s: stripped %d orphan native tool call closing tag(s) with empty response (tool names known=%d)",
+					logfmt.Label(acct.UID, acct.Nickname), bareModel, repair.Orphan(), len(declaredTools))
 			case errFrame != "":
 				// 上游以 error 帧报错（6004 限流 / 内容拦截 / 审核）：按帧内容分类并
 				// 处置账号——**不记成功、不清 11102 负缓存、不绑粘性**。此前这些动作
@@ -1893,6 +1922,10 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				loglv.Debugf("INFO: [server] stream acct=%s model=%s: finish_reason=stop with zero tool_calls despite %d declared tool(s) (本轮无工具调用，正常收尾)",
 					logfmt.Label(acct.UID, acct.Nickname), bareModel, len(declaredTools))
 			}
+			if k := repair.Orphan(); k > 0 && !upstream.IsOrphanMarkupError(sErr) {
+				log.Printf("WARN: [server] stream acct=%s model=%s: stripped %d orphan native tool call closing tag(s) from assistant text (tool names known=%d)",
+					logfmt.Label(acct.UID, acct.Nickname), bareModel, k, len(declaredTools))
+			}
 			st.ttfb = stats.TTFB()
 			// usage 缺失时保留 chatStat.toks 的 -1 哨兵（观测缺失 → 显示 "-"），
 			// 不写入零值——否则「没观测到 usage」被伪造成「测得 0 token」，
@@ -1941,12 +1974,37 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		// 只在「没有结构化 tool_calls」且「finish_reason 为 stop」时生效（见 dsml.go）；
 		// 名单为空时走弱判定（tools 声明在中转环节丢失是常态）。
 		mrepair := upstream.RepairAggregatedResponse(resp, declaredTools, true)
+		if mrepair.OrphanOnly() {
+			credit, _, hasCredit := usageCreditTotal(resp)
+			if usage, ok := resp["usage"].(map[string]any); ok {
+				if hit, miss, okC := cacheTokensFromUsage(usage); okC {
+					st.cacheHit, st.cacheMiss, st.hasCache = int64(hit), int64(miss), true
+				}
+			}
+			recordAttempt(acct.UID, usageDeltaFromResponse(resp), credit, hasCredit, attemptStarted, 0)
+			if hasCredit {
+				st.credit = credit
+				st.hasCredit = true
+			}
+			msg := fmt.Sprintf("upstream returned %d orphan native tool call closing tag(s) without call body", mrepair.Orphan())
+			log.Printf("WARN: [server] non-stream acct=%s model=%s: stripped %d orphan native tool call closing tag(s) with empty response (tool names known=%d)",
+				logfmt.Label(acct.UID, acct.Nickname), bareModel, mrepair.Orphan(), len(declaredTools))
+			writeOpenAIError(w, http.StatusBadGateway, "upstream_parse", msg)
+			st.status = http.StatusBadGateway
+			st.outcome = reqlog.OutcomeHTTPError
+			st.toks = completionTokens(resp)
+			return
+		}
 		if n := mrepair.Converted(); n > 0 {
 			log.Printf("INFO: [server] non-stream model=%s: repaired %d native tool call(s) from assistant text (tool names known=%d)",
 				bareModel, n, len(declaredTools))
 		} else if m := mrepair.Seen(); m > 0 {
 			log.Printf("WARN: [server] non-stream model=%s: saw %d native tool call block(s) but repaired none (tool names known=%d)",
 				bareModel, m, len(declaredTools))
+		}
+		if k := mrepair.Orphan(); k > 0 {
+			log.Printf("WARN: [server] non-stream acct=%s model=%s: stripped %d orphan native tool call closing tag(s) from assistant text (tool names known=%d)",
+				logfmt.Label(acct.UID, acct.Nickname), bareModel, k, len(declaredTools))
 		}
 		credit, total, hasCredit := usageCreditTotal(resp)
 		if usage, ok := resp["usage"].(map[string]any); ok {

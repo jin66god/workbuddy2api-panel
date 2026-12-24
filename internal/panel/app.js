@@ -540,6 +540,8 @@ function renderAccounts(list) {
     const latency = formatLatency(tu.last_latency_ms);
     const rate = formatRate(tu.last_tokens_per_second);
     const usageTitle = '最近一次：' + req + ' 次 / ' + totalTok + ' / 延迟 ' + latency + ' / ' + rate;
+    const lv = s.last_liveness;
+    const liveTip = lv ? ('上次测活：' + (lv.ok ? '通过' : '失败') + '（' + ago(lv.at) + (lv.model ? ' · ' + lv.model : '') + '）') : '发一条最短对话测活（会扣一点积分）';
     return '<tr class="' + cls + '" title="uid: ' + esc(s.uid) + '">' +
       '<td class="mark" aria-hidden="true"><i></i></td>' +
       '<td class="who"><div class="nm"><span class="mid">' + remarkName(s.uid, s.nickname ? esc(s.nickname) : '<span style="color:var(--ink-3)">未命名</span>') + '</span>' + (s.realm === 'global' ? ' <span class="realm-tag">国际版</span>' : '') + (s.enterprise ? ' <span class="realm-tag">企业版</span>' : '') + (s.api_key ? ' <span class="realm-tag">API Key</span>' : '') + '</div><div class="id">' + esc(short) + '</div></td>' +
@@ -561,6 +563,7 @@ function renderAccounts(list) {
         (noGrowth ? '' :
           '<button class="xs ghost" data-a="checkin" data-u="' + esc(s.uid) + '"' + (s.checkin_done ? ' title="今日已签到；点击可重新签到并刷新余额"' : '') + '>' + (s.checkin_done ? '已签' : '签到') + '</button>') +
         '<button class="xs ghost" data-a="balance" data-u="' + esc(s.uid) + '"' + (noGrowth ? ' title="刷新企业版已分配额度（上游 get-enterprise-user-usage）"' : '') + '>' + (noGrowth ? '额度' : '余额') + '</button>' +
+        '<button class="xs ghost" data-a="liveness" data-u="' + esc(s.uid) + '" title="' + esc(liveTip) + '">测活</button>' +
         (noGrowth ? '' :
           '<button class="xs ghost" data-a="tasks" data-u="' + esc(s.uid) + '">任务</button>') +
         (frozen ? '<button class="xs primary" data-a="revive" data-u="' + esc(s.uid) + '">解冻</button>'
@@ -750,6 +753,12 @@ $('accBody').addEventListener('click', async ev => {
     } else if (a === 'balance') {
       const r = await api('accounts/' + encodeURIComponent(u) + '/balance', { method: 'POST' });
       toast('余额已更新：' + r.credits + (r.credits_total > 0 ? ' / ' + r.credits_total : ''), 'ok');
+    } else if (a === 'liveness') {
+      toast('测活中…', 'ok');
+      const r = await api('accounts/' + encodeURIComponent(u) + '/liveness', { method: 'POST' });
+      const res = r.result || {};
+      toast((res.ok ? '测活通过' : '测活失败') + (res.model ? '（' + res.model + '）' : '') +
+        (res.ok ? '' : (res.error ? '：' + res.error : '')), res.ok ? 'ok' : 'err');
     } else if (a === 'revive') {
       await api('accounts/' + encodeURIComponent(u) + '/revive', { method: 'POST' });
       toast('已解冻', 'ok');
@@ -778,6 +787,10 @@ $('btnCheckinAll').onclick = async () => {
 };
 $('btnKeepaliveAll').onclick = async () => {
   try { await api('keepalive_all', { method: 'POST' }); toast('全部保活已开始（刷新全部账号，不受临期窗口限制），结果见日志', 'ok'); }
+  catch (e) { toast(e.message, 'err'); }
+};
+$('btnLivenessAll').onclick = async () => {
+  try { const r = await api('liveness_all', { method: 'POST' }); toast('全部测活已开始（' + (r.total || 0) + ' 个号），结果看各号「上次测活」与日志', 'ok'); }
   catch (e) { toast(e.message, 'err'); }
 };
 $('btnTravelAll').onclick = async () => {
@@ -1450,6 +1463,7 @@ const CFG_MAP = {
   keepalive_refresh_window: ['schedule', 'keepalive_refresh_window'],
   balance_refresh_enabled: ['schedule', 'balance_refresh_enabled'], balance_refresh_minutes: ['schedule', 'balance_refresh_minutes'],
   task_sweep_enabled: ['schedule', 'task_sweep_enabled'], task_sweep_minutes: ['schedule', 'task_sweep_minutes'],
+  liveness_enabled: ['schedule', 'liveness_enabled'], liveness_minutes: ['schedule', 'liveness_minutes'],
   balance_refresh_jitter_permill: ['schedule', 'balance_refresh_jitter_permill'], task_sweep_jitter_permill: ['schedule', 'task_sweep_jitter_permill'],
   night_account_cap: ['schedule', 'night_account_cap'],
   include_disabled_in_tasks: ['schedule', 'include_disabled_in_tasks'],

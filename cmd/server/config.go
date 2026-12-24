@@ -161,6 +161,11 @@ type Config struct {
 		TaskSweepEnabled bool `json:"task_sweep_enabled"` // 缺省 true；false = 关闭
 		TaskSweepMinutes int  `json:"task_sweep_minutes"` // 缺省 15；<=0 回落 15
 
+		// 定时测活：每隔 LivenessMinutes 分钟测一遍整个号在限流冷却、熔断或连败降权
+		// 中的号，测通就提前恢复。只测这类号，会真的发一条最短对话、可能扣一点积分。
+		LivenessEnabled bool `json:"liveness_enabled"` // 缺省 true；false = 关闭
+		LivenessMinutes int  `json:"liveness_minutes"` // 缺省 30；<=0 回落 30
+
 		// 周期抖动（人味化，anti-fingerprint）：>0 时余额刷新/补领清扫的每轮间隔
 		// 在 ±（值/1000）×基准间隔内随机偏移，不再精确固定间隔打卡；余额刷新
 		// 另把账号遍历摊开到同量级窗口内（见 internal/scheduler/humanize.go）。
@@ -334,6 +339,7 @@ type Config struct {
 	SessionTTL             time.Duration `json:"-"`
 	SessionGCInterval      time.Duration `json:"-"`
 	BalanceRefreshInterval time.Duration `json:"-"` // 0 = 不启动（enabled=false）
+	LivenessInterval       time.Duration `json:"-"` // 0 = 不启动（enabled=false）
 	TaskSweepInterval      time.Duration `json:"-"` // 0 = 不启动（task_sweep_enabled=false）
 	ExpiringSoonDur        time.Duration `json:"-"`
 	// KeepaliveRefreshWindowDur 解析后的周期保活临期窗口；空回落 168h，<=0 报错。
@@ -413,6 +419,8 @@ func Default() *Config {
 	c.Schedule.BlackcatEnabled = true
 	c.Schedule.BalanceRefreshEnabled = true
 	c.Schedule.BalanceRefreshMinutes = 5
+	c.Schedule.LivenessEnabled = true
+	c.Schedule.LivenessMinutes = 30
 	c.Schedule.TaskSweepEnabled = true
 	c.Schedule.TaskSweepMinutes = 15
 	c.Upstream.TimeoutSeconds = 120
@@ -839,6 +847,12 @@ func (c *Config) normalize() error {
 			c.Schedule.BalanceRefreshMinutes = 5
 		}
 		c.BalanceRefreshInterval = time.Duration(c.Schedule.BalanceRefreshMinutes) * time.Minute
+	}
+	if c.Schedule.LivenessEnabled {
+		if c.Schedule.LivenessMinutes <= 0 {
+			c.Schedule.LivenessMinutes = 30
+		}
+		c.LivenessInterval = time.Duration(c.Schedule.LivenessMinutes) * time.Minute
 	}
 	// 任务补领清扫：启用时 minutes<=0 回落默认 15；关闭时 interval 保持 0（不启动）。
 	if c.Schedule.TaskSweepEnabled {
