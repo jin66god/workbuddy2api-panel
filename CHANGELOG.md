@@ -2,12 +2,7 @@
 
 ### 修复
 
-- **面板配置页补上「按 token 年龄续期」输入框**（`schedule.keepalive_aged_hours`，0 = 关闭）：v1.30.1 只加了后端配置项，面板表单没有对应输入框，无法在页面设置。现在位于「配置 → 排程 → Token 保活」区块，紧邻「保活临期窗口」，保存后热生效。
-
-## v1.30.1
-
-### 修复
-
+- **面板配置页补上「按 token 年龄续期」输入框**（`schedule.keepalive_aged_hours`，0 = 关闭）：此前只加了后端配置项，面板表单没有对应输入框、无法在页面设置。现在位于「配置 → 排程 → Token 保活」区块，紧邻「保活临期窗口」，保存后热生效。
 - **11153 对话必须以 user 结尾**：工具结果后直接跟 user 时在两者之间补一条空 assistant 同号重试一次（不罚号、不占轮转槽位），并记住该模型后续直接带修好形态发出。
 - **服务端断流收尾改补 error 帧**：流在无 `finish_reason`、无 `[DONE]` 时结束，改为补 `upstream_stream_interrupted` error 帧，不再伪装成 `finish_reason=length`；`FrameKind` 对自补帧不罚号。
 - **工具调用配对**：首条 tool 结果之前的 system/developer 插入消息会后移到结果之后（避免 assistant → system → tool 被判 11148）；首片只有 id/arguments 而没有 name 时，后到的 name 不再被当重复分片删掉。
