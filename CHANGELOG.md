@@ -1,3 +1,12 @@
+## v1.30.3
+
+### 修复
+
+- **面板「出站 User-Agent」占位文案同步到当前版本**：改为 `CN 5.13.2 · global 5.13.4，CLI 2.185.0`（之前仍显示 5.12.3 / 2.181.0 的旧文案；实际出站常量在 v1.30.2 已更新）。
+- **国际版 chat 链路 UA 统一为两段驼峰 `WorkBuddy/<ver>`**：5.13.x 真机 CN 5.13.2 / GL 5.13.4 的 chat UA 都是 `WorkBuddy/<ver> WorkBuddy/<ver> CLI/2.185.0`，此前 global 第二段仍发 `workbuddy-ai`；品牌 slug 只保留在 RPC 族（refresh / report / v3-config）。
+- **global 模型目录探测的桌面端 UA 固定用 CN 形态**（`defaultWorkBuddyUAFor(nil)`），与该族真机实测返回最大目录的形态一致。
+- **文档与注释版本号清理**：README 出站指纹段、headers/desktop/client 注释与归属测试同步到 CN 5.13.2 / GL 5.13.4 / CLI 2.185.0。
+
 ## v1.30.2
 
 ### 修复

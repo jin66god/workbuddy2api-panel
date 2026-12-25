@@ -2,6 +2,7 @@ package upstream
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/linguo2625469/workbuddy2api-panel/internal/auth"
@@ -147,12 +148,16 @@ func TestDesktopUAForGlobalAccount(t *testing.T) {
 	c := New()
 	global := &auth.Auth{UID: "u1", Domain: "www.workbuddy.ai"}
 	global.BackfillRealm()
+	// 5.13.x 起 chat UA 两版统一驼峰 WorkBuddy；品牌 slug 只留在 RPC 族。
 	ua := c.defaultWorkBuddyUAFor(global)
-	if want := "workbuddy-ai"; !contains(ua, want) {
-		t.Errorf("global desktop UA = %q, want it to contain %q", ua, want)
+	if want := "WorkBuddy/"; !strings.HasPrefix(ua, want) {
+		t.Errorf("global chat UA = %q, want prefix %q", ua, want)
 	}
 	if !contains(ua, "CLI/") {
-		t.Errorf("global desktop UA = %q, want CLI segment", ua)
+		t.Errorf("global chat UA = %q, want CLI segment", ua)
+	}
+	if want := "workbuddy-ai"; !contains(c.v3ProbeUA(global), want) {
+		t.Errorf("global RPC probe UA = %q, want it to contain %q", c.v3ProbeUA(global), want)
 	}
 	// CN 账号保持 WorkBuddy（零回归）。
 	cn := &auth.Auth{UID: "u2", Domain: "copilot.tencent.com"}

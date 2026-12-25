@@ -29,7 +29,7 @@ const (
 	// defaultGlobalClientVersion 国际版官方客户端版本。两版发版节奏不同，共用一个值
 	// 会让国际版号的 UA 对不上当前分发包。
 	// 5.12.5 取值证据（国际版安装包 cli/product.json：genieVersion 5.12.5、内置 CLI
-	// 仍为 2.181.0）。
+	// 仍为 2.185.0）。
 	defaultGlobalClientVersion = "5.13.4"
 	// defaultClientVersion CN 口径别名：无账号上下文的调用与既有测试按 CN 取值，
 	// 避免为了一个 realm 维度改动二十多处调用点。
@@ -118,7 +118,7 @@ func (c *Client) clientVersion() string {
 }
 
 // clientVersionFor 按账号 realm 返回生效的客户端版本：显式配置优先，否则
-// global 按 5.12.5、CN 按 5.13.1（按 realm 各取各的常量）。
+// global 按 5.13.4、CN 按 5.13.2（按 realm 各取各的常量）。
 func (c *Client) clientVersionFor(a *auth.Auth) string {
 	if c != nil && c.ClientVersion != "" {
 		return c.ClientVersion
@@ -221,16 +221,15 @@ func uaBrandFor(a *auth.Auth) string {
 }
 
 // defaultWorkBuddyUAFor 组装 chat 链路的默认 UA（OpenAI SDK 的 buildUserAgent 形态）：
-// `WorkBuddy/<clientVersion> <brand>/<clientVersion> CLI/<cliVersion>`。
+// `WorkBuddy/<clientVersion> WorkBuddy/<clientVersion> CLI/<cliVersion>`。
 //
-// **首段恒为驼峰 WorkBuddy**，第二段才按 realm 取品牌：真机两族并存是官方形态
-// （CN → `WorkBuddy/… WorkBuddy/…`；global → `WorkBuddy/… workbuddy-ai/…`）。
-// RPC 层才是首段即 slug（见 rpcUAFor）。旧实现让 global 的 chat 首段也发 slug，
-// 与真机不符——整条链路的品牌段错位比单点版本落后更容易被识别。
+// 5.13.x 起 chat UA 两版统一两段驼峰 WorkBuddy（CN 5.13.2 / GL 5.13.4 真机
+// 均为 `WorkBuddy/<ver> WorkBuddy/<ver> CLI/2.185.0`）；只有 RPC 族按 realm 分叉
+// （见 rpcUAFor / uaBrandFor）。
 func (c *Client) defaultWorkBuddyUAFor(a *auth.Auth) string {
 	ver := c.clientVersionFor(a)
 	cli := c.cliVersionFor(a)
-	return "WorkBuddy/" + ver + " " + uaBrandFor(a) + "/" + ver + " CLI/" + cli
+	return "WorkBuddy/" + ver + " WorkBuddy/" + ver + " CLI/" + cli
 }
 
 // rpcUAFor 桌面端 RPC/REST 层（refresh / report / busy / v3-config / billing）UA：
@@ -245,7 +244,7 @@ func (c *Client) rpcUAFor(a *auth.Auth) string {
 	return brand + "/" + ver + " " + brand + "/" + ver + " CLI/" + c.cliVersionFor(a)
 }
 
-// v3ProbeUA /v3/config 目录探测的 UA：RPC 三段式（真机 CN 5.13.1 / GL 5.12.5 形态）。
+// v3ProbeUA /v3/config 目录探测的 UA：RPC 三段式（真机 CN 5.13.2 / GL 5.13.4 形态）。
 func (c *Client) v3ProbeUA(a *auth.Auth) string {
 	ver := c.clientVersionFor(a)
 	brand := uaBrandFor(a)
@@ -264,8 +263,8 @@ func isCheckinPath(p string) bool {
 // 是 Electron 的 app.userAgentFallback 全串（浏览器形态 + WorkBuddy/<ver> +
 // Chrome/Electron），其余 billing 调用仍是 axios 实例。真机抓包：
 //
-//	CN 5.13.1: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) WorkBuddy/5.13.1 Chrome/138.0.7204.251 Electron/37.10.3 Safari/537.36
-//	GL 5.12.5: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) WorkBuddyAI/5.12.5 workbuddy-ai/5.12.5 Chrome/138.0.7204.251 Electron/37.10.3 Safari/537.36
+//	CN 5.13.2: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) WorkBuddy/5.13.2 Chrome/138.0.7204.251 Electron/37.10.3 Safari/537.36
+//	GL 5.13.4: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) WorkBuddyAI/5.13.4 workbuddy-ai/5.13.4 Chrome/138.0.7204.251 Electron/37.10.3 Safari/537.36
 func (c *Client) checkinUA(a *auth.Auth) string {
 	if c == nil || c.attributionClientName() == "SaaS" {
 		return ""

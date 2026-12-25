@@ -1,4 +1,4 @@
-// desktop.go 桌面客户端（WorkBuddy Desktop，CN 5.13.1 / global 5.12.5）行为指纹上报。
+// desktop.go 桌面客户端（WorkBuddy Desktop，CN 5.13.2 / global 5.13.4）行为指纹上报。
 //
 // 来源：2026-09-12 Sunny 抓包实测（data/desktop-task-protocol.md），版本三元组与
 // UA 段随后续分发包更新（见本文件顶部常量）。桌面端点亮
@@ -6,8 +6,8 @@
 // **不同的客户端指纹**：
 //
 //	POST https://copilot.tencent.com/v2/report        ← chatBase（CLI 上报走 billingBase）
-//	CN   UA: WorkBuddy/5.13.1 WorkBuddy/5.13.1 CLI/2.185.0
-//	GL   UA: workbuddy-ai/5.12.5 workbuddy-ai/5.12.5 CLI/2.181.0   ← 版本随分发包，按 realm 取
+//	CN   UA: WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0
+//	GL   UA: workbuddy-ai/5.13.4 workbuddy-ai/5.13.4 CLI/2.185.0   ← 版本随分发包，按 realm 取
 //	X-Domain: copilot.tencent.com, X-Product: SaaS, X-User-Id: <uid>
 //	Body: [ {...event...} ]                           ← 数组
 //
@@ -45,7 +45,7 @@ const (
 	// 桌面端 /v2/report 上报的版本三元组（ideVersion / commit / releaseDate）。
 	// commit 与 releaseDate 是打包期常量、无法从版本号推导，必须按分发包逐字取：
 	//
-	//	CN 5.13.1    commit 61cd03a9… releaseDate 1796898248490
+	//	CN 5.13.2    commit 396a5079… releaseDate 1797426483995
 	//	global 5.12.5 commit fa32a818… releaseDate 1797266420316
 	//
 	// 恒用单一三元组会给另一域的账号盖上不属于其分发包的包指纹（版本号与安装清单

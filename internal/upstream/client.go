@@ -1065,10 +1065,10 @@ type Client struct {
 	UserAgent string
 
 	// ClientVersion WorkBuddy 客户端版本段（出站 UA 的 `WorkBuddy/<ver>` + X-IDE-Version）。
-	// 空 = 内置默认（CN 5.13.1 / global 5.12.5）。
+	// 空 = 内置默认（CN 5.13.2 / global 5.13.4）。
 	ClientVersion string
 
-	// CliVersion 出站 UA 中 `CLI/<ver>` 段版本。空 = 按域取内置默认（CN / global 均 2.181.0）。
+	// CliVersion 出站 UA 中 `CLI/<ver>` 段版本。空 = 按域取内置默认（CN / global 均 2.185.0）。
 	CliVersion string
 
 	// ClientName 用量归属头取值（X-Product / X-IDE-Name / X-IDE-Type / X-IDE-Version）。
@@ -2511,7 +2511,7 @@ func (c *Client) fetchV3ConfigModelMap(a *auth.Auth, ua string) (map[string]Mode
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json, text/plain, */*")
-	// X-Requested-With：真机（CN 5.13.1 / GL 5.12.5）动态抓包 /v3/config 带
+	// X-Requested-With：真机（CN 5.13.2 / GL 5.13.4）抓包 /v3/config 带
 	// `X-Requested-With: XMLHttpRequest`。
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
 	// AccessToken 加锁快照（同 fetchEnterpriseModels）。

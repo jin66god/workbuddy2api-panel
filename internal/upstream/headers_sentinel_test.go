@@ -64,7 +64,7 @@ func TestCNClientVersionMatchesLatest(t *testing.T) {
 	}
 	// chat 链路 UA 首段恒驼峰，第二段才是品牌 slug；RPC 链路首段即 slug。
 	if ua := c.defaultWorkBuddyUAFor(&auth.Auth{Domain: "www.workbuddy.ai"}); ua !=
-		"WorkBuddy/5.13.4 workbuddy-ai/5.13.4 CLI/2.185.0" {
+		"WorkBuddy/5.13.4 WorkBuddy/5.13.4 CLI/2.185.0" {
 		t.Fatalf("global chat UA=%q 与真机两族形态不符", ua)
 	}
 	if ua := c.rpcUAFor(&auth.Auth{Domain: "www.workbuddy.ai"}); ua !=
