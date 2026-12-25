@@ -517,14 +517,24 @@ func (p *Panel) models(w http.ResponseWriter, r *http.Request) {
 	// CN 域：有可用 CN 账号才查（此前无条件 Pool.Pick()+FetchModels——选中 global
 	// 账号时打 CN 端点必然失败，混合池表现为偶发 502，纯 global 池必炸）。
 	if uids := p.cfg.Pool.AvailableUIDsForRealm("cn"); len(uids) > 0 {
-		if acct := p.cfg.Pool.AuthByUID(uids[0]); acct != nil {
-			infos, err := p.cfg.Upstream.FetchModels(acct)
-			if err != nil {
-				fetchErrs = append(fetchErrs, "cn: "+err.Error())
-			} else {
-				for _, mi := range infos {
-					out = append(out, panelModelEntry("cn", mi, mi.Efforts, mi.DefaultEffort, p.cfg.Upstream.HTTP))
-				}
+		// 首号失效顺延下一个号（最多 3 个）：单号 401 不该让整个 CN 目录消失。
+		if len(uids) > upstream.CatalogProbeAccounts {
+			uids = uids[:upstream.CatalogProbeAccounts]
+		}
+		accts := make([]*auth.Auth, 0, len(uids))
+		for _, uid := range uids {
+			if a := p.cfg.Pool.AuthByUID(uid); a != nil {
+				accts = append(accts, a)
+			}
+		}
+		infos, _, err := p.cfg.Upstream.FetchModelsFirstOK(accts)
+		if len(accts) == 0 {
+			fetchErrs = append(fetchErrs, "cn: 无可用账号")
+		} else if err != nil {
+			fetchErrs = append(fetchErrs, "cn: "+err.Error())
+		} else {
+			for _, mi := range infos {
+				out = append(out, panelModelEntry("cn", mi, mi.Efforts, mi.DefaultEffort, p.cfg.Upstream.HTTP))
 			}
 		}
 	}

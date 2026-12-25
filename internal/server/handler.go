@@ -778,10 +778,11 @@ func (h *Handler) fetchDynamicModels() []upstream.ModelInfo {
 		dynamicModelsCache.RUnlock()
 		return out
 	}
-	// 失败负缓存：冷却期内不再请求上游。
+	// 失败负缓存：冷却期内不再请求上游；有旧快照就沿用（模型目录不因瞬时失败整段消失）。
 	if !dynamicModelsCache.lastFail.IsZero() && time.Since(dynamicModelsCache.lastFail) < modelsFetchFailCooldown {
+		stale := dynamicModelsCache.ids
 		dynamicModelsCache.RUnlock()
-		return nil
+		return stale
 	}
 	dynamicModelsCache.RUnlock()
 
@@ -789,26 +790,35 @@ func (h *Handler) fetchDynamicModels() []upstream.ModelInfo {
 	if len(uids) == 0 {
 		return nil
 	}
-	acct := h.cfg.Pool.AuthByUID(uids[0])
-	if acct == nil {
+	if len(uids) > upstream.CatalogProbeAccounts {
+		uids = uids[:upstream.CatalogProbeAccounts]
+	}
+	accts := make([]*auth.Auth, 0, len(uids))
+	for _, uid := range uids {
+		if a := h.cfg.Pool.AuthByUID(uid); a != nil {
+			accts = append(accts, a)
+		}
+	}
+	if len(accts) == 0 {
 		return nil
 	}
-	infos, err := h.cfg.Upstream.FetchModels(acct)
+	infos, _, err := h.cfg.Upstream.FetchModelsFirstOK(accts)
 	if err != nil || len(infos) == 0 {
 		// 拉取失败只进负缓存（5min lastFail），不 NoteError：NoteError 喂的是 chat
 		// 熔断器，models 端点偶发 5xx 跨界惩罚 chat 通道健康的账号；
 		// models 拉取失败 ≠ 账号 chat 不可用。
-		// 只在真正打上游失败时记一行（负缓存期内前面已直接 return，不会刷屏）：
-		// 此前这里静默，CN 域不可达时 /v1/models 只剩 global 模型却毫无线索。
+		// 有上次成功快照就沿用（含负缓存期内也返回旧快照）：否则 /v1/models 对应段
+		// 整段消失，客户端以为模型全没了。反向代价：已下架模型多留一个负缓存周期。
 		if err == nil {
 			err = fmt.Errorf("models api returned empty list")
 		}
-		log.Printf("WARN: [server] /v1/models: CN 模型目录拉取失败（%s 内不再重试，cn: 模型暂不列出）: %v",
+		log.Printf("WARN: [server] /v1/models: CN 模型目录拉取失败（%s 内不再重试，有旧快照则沿用）: %v",
 			modelsFetchFailCooldown, err)
 		dynamicModelsCache.Lock()
 		dynamicModelsCache.lastFail = time.Now()
+		stale := dynamicModelsCache.ids
 		dynamicModelsCache.Unlock()
-		return nil
+		return stale
 	}
 	dynamicModelsCache.Lock()
 	dynamicModelsCache.ids = infos

@@ -1981,6 +1981,37 @@ func (c *Client) FetchModels(a *auth.Auth) ([]ModelInfo, error) {
 	return out, nil
 }
 
+// CatalogProbeAccounts 模型目录探测最多尝试的账号数。单号 401/失效时顺延下一个号，
+// 但不在坏号遍地的池里无上限重试（每号一次探测 = 两路上游请求）。
+const CatalogProbeAccounts = 3
+
+// FetchModelsFirstOK 按候选账号顺序拉 CN 模型目录，首个成功即返回（含所用账号）；
+// 全部失败返回最后一个错误与最后尝试的账号。
+// 只换号、不 NoteError：目录拉取失败 ≠ 账号 chat 不可用，喂 chat 熔断器会跨界惩罚。
+func (c *Client) FetchModelsFirstOK(accts []*auth.Auth) ([]ModelInfo, *auth.Auth, error) {
+	var last *auth.Auth
+	var lastErr error
+	for _, a := range accts {
+		if a == nil {
+			continue
+		}
+		last = a
+		infos, err := c.FetchModels(a)
+		if err == nil && len(infos) > 0 {
+			return infos, a, nil
+		}
+		if err == nil {
+			err = fmt.Errorf("models api returned empty list")
+		}
+		lastErr = err
+		log.Printf("WARN: [upstream] fetch models: acct=%s 探测失败（%v），尝试下一个账号", a.UID, err)
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no available account")
+	}
+	return nil, last, lastErr
+}
+
 // mergeModelInfos 合并两路模型目录：primary 为主（同 id 以 primary 条目为准——
 // credits 等字段以主端点为权威），secondary 只补 primary 缺失的 id。
 // 去重 key = 模型 id；输出顺序 = primary 原序在前、secondary 补充项（secondary 原序）
