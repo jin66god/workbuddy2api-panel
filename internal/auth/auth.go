@@ -25,10 +25,11 @@ type Auth struct {
 	// mu 串行化 RefreshToken 写与 SaveAtomic 读，防止并发写回半更新 token。
 	mu sync.Mutex
 
-	AccessToken  string
-	RefreshToken string
-	ExpiresAt    int64 // Unix 秒
-	Domain       string
+	AccessToken      string
+	RefreshToken     string
+	ExpiresAt        int64 // Unix 秒（access token）
+	RefreshExpiresAt int64 // Unix 秒（refresh token）；0 = 未知
+	Domain           string
 	// realm 账号域（"cn" / "global"），落盘于 auth.realm（嵌套形）或顶层 realm（扁平形）。
 	// 空 = 缺省：Realm() 按 domain 后缀回落，最终恒非空。
 	//
@@ -381,11 +382,12 @@ func Parse(raw []byte) (*Auth, error) {
 	if _, nested := probe["auth"]; nested {
 		var n struct {
 			Auth struct {
-				AccessToken  string `json:"accessToken"`
-				RefreshToken string `json:"refreshToken"`
-				ExpiresAt    int64  `json:"expiresAt"`
-				Domain       string `json:"domain"`
-				Realm        string `json:"realm"`
+				AccessToken      string `json:"accessToken"`
+				RefreshToken     string `json:"refreshToken"`
+				ExpiresAt        int64  `json:"expiresAt"`
+				RefreshExpiresAt int64  `json:"refreshExpiresAt"`
+				Domain           string `json:"domain"`
+				Realm            string `json:"realm"`
 			} `json:"auth"`
 			Account struct {
 				UID          string `json:"uid"`
@@ -399,41 +401,44 @@ func Parse(raw []byte) (*Auth, error) {
 			return nil, fmt.Errorf("storage_parse_error: %w", err)
 		}
 		a = Auth{
-			AccessToken:  n.Auth.AccessToken,
-			RefreshToken: n.Auth.RefreshToken,
-			ExpiresAt:    n.Auth.ExpiresAt,
-			Domain:       n.Auth.Domain,
-			realm:        n.Auth.Realm,
-			UID:          n.Account.UID,
-			EnterpriseID: n.Account.EnterpriseID,
-			Nickname:     n.Account.Nickname,
-			DeviceToken:  n.DeviceToken,
+			AccessToken:      n.Auth.AccessToken,
+			RefreshToken:     n.Auth.RefreshToken,
+			ExpiresAt:        n.Auth.ExpiresAt,
+			RefreshExpiresAt: normalizeExpiresAt(n.Auth.RefreshExpiresAt),
+			Domain:           n.Auth.Domain,
+			realm:            n.Auth.Realm,
+			UID:              n.Account.UID,
+			EnterpriseID:     n.Account.EnterpriseID,
+			Nickname:         n.Account.Nickname,
+			DeviceToken:      n.DeviceToken,
 		}
 	} else {
 		var f struct {
-			AccessToken  string `json:"accessToken"`
-			RefreshToken string `json:"refreshToken"`
-			ExpiresAt    int64  `json:"expiresAt"`
-			Domain       string `json:"domain"`
-			Realm        string `json:"realm"`
-			UID          string `json:"uid"`
-			EnterpriseID string `json:"enterpriseId"`
-			Nickname     string `json:"nickname"`
-			DeviceToken  string `json:"device_token"`
+			AccessToken      string `json:"accessToken"`
+			RefreshToken     string `json:"refreshToken"`
+			ExpiresAt        int64  `json:"expiresAt"`
+			RefreshExpiresAt int64  `json:"refreshExpiresAt"`
+			Domain           string `json:"domain"`
+			Realm            string `json:"realm"`
+			UID              string `json:"uid"`
+			EnterpriseID     string `json:"enterpriseId"`
+			Nickname         string `json:"nickname"`
+			DeviceToken      string `json:"device_token"`
 		}
 		if err := json.Unmarshal(raw, &f); err != nil {
 			return nil, fmt.Errorf("storage_parse_error: %w", err)
 		}
 		a = Auth{
-			AccessToken:  f.AccessToken,
-			RefreshToken: f.RefreshToken,
-			ExpiresAt:    f.ExpiresAt,
-			Domain:       f.Domain,
-			realm:        f.Realm,
-			UID:          f.UID,
-			EnterpriseID: f.EnterpriseID,
-			Nickname:     f.Nickname,
-			DeviceToken:  f.DeviceToken,
+			AccessToken:      f.AccessToken,
+			RefreshToken:     f.RefreshToken,
+			ExpiresAt:        f.ExpiresAt,
+			RefreshExpiresAt: normalizeExpiresAt(f.RefreshExpiresAt),
+			Domain:           f.Domain,
+			realm:            f.Realm,
+			UID:              f.UID,
+			EnterpriseID:     f.EnterpriseID,
+			Nickname:         f.Nickname,
+			DeviceToken:      f.DeviceToken,
 		}
 	}
 	if strings.TrimSpace(a.AccessToken) == "" {
@@ -493,6 +498,11 @@ func (a *Auth) SaveAtomic() error {
 	// （保持与插件 OAuth 输出形状一致，插件读取忽略未知键）。
 	if a.DeviceToken != "" {
 		doc["device_token"] = a.DeviceToken
+	}
+	if a.RefreshExpiresAt > 0 {
+		if am, ok := doc["auth"].(map[string]any); ok {
+			am["refreshExpiresAt"] = a.RefreshExpiresAt
+		}
 	}
 	raw, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {

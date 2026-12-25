@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"strings"
+	"time"
 )
 
 // TokenSource 从 AccessToken 的 JWT payload 里读 `token_source` 声明。
@@ -50,4 +51,52 @@ func jwtClaim(token, name string) string {
 	}
 	v, _ := payload[name].(string)
 	return strings.TrimSpace(v)
+}
+
+// RefreshExpiresAtValue 加锁读取 refresh token 到期时间（Unix 秒，0=未知）。
+func (a *Auth) RefreshExpiresAtValue() int64 {
+	if a == nil {
+		return 0
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.RefreshExpiresAt
+}
+
+// AccessTokenIssuedAt 解 JWT 的 iat（签发时间）；非 JWT / 缺 iat 返回零值。
+func (a *Auth) AccessTokenIssuedAt() time.Time {
+	if a == nil {
+		return time.Time{}
+	}
+	v := jwtNumericClaim(a.AccessTokenValue(), "iat")
+	if v <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(v, 0)
+}
+
+func jwtNumericClaim(token, name string) int64 {
+	parts := strings.Split(token, ".")
+	if len(parts) < 2 {
+		return 0
+	}
+	seg := parts[1]
+	if pad := len(seg) % 4; pad != 0 {
+		seg += strings.Repeat("=", 4-pad)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(seg, "="))
+	if err != nil {
+		return 0
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return 0
+	}
+	switch v := m[name].(type) {
+	case float64:
+		return int64(v)
+	case int64:
+		return v
+	}
+	return 0
 }

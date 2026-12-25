@@ -5,6 +5,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"sync"
 	"sync/atomic"
@@ -55,6 +56,8 @@ type Config struct {
 	// 面板手动「全部保活」（RunKeepaliveNow）不受本窗口影响，始终全量刷新。
 	// 0 = 未配置（New 回落默认 7 天）。
 	KeepaliveRefreshWindow time.Duration
+	// KeepaliveAged 按 token 年龄续期的阈值（0=关闭）。
+	KeepaliveAged time.Duration
 
 	// ExpiringSoonWindow 快过期积分窗口：签到/余额刷新查余额时，把到期时间
 	// <= now+window 的套餐余额标记为"快过期"（pool 据此做最早到期优先，见
@@ -262,6 +265,39 @@ func (s *Scheduler) keepaliveRefreshWindow() time.Duration {
 	defer s.schedMu.Unlock()
 	return s.cfg.KeepaliveRefreshWindow
 }
+
+// SetKeepaliveAged 热更新按 token 年龄续期阈值（0=关闭）。
+func (s *Scheduler) SetKeepaliveAged(d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
+	s.schedMu.Lock()
+	s.cfg.KeepaliveAged = d
+	s.schedMu.Unlock()
+}
+
+func (s *Scheduler) keepaliveAged() time.Duration {
+	s.schedMu.Lock()
+	defer s.schedMu.Unlock()
+	return s.cfg.KeepaliveAged
+}
+
+// keepaliveAgedDue 报告该账号是否该「按年龄」续期：AT 签发已满 aged，或 RT 距到期 < 10 天。
+func keepaliveAgedDue(a *auth.Auth, aged time.Duration) bool {
+	if a == nil || aged <= 0 {
+		return false
+	}
+	if rte := a.RefreshExpiresAtValue(); rte > 0 && time.Until(time.Unix(rte, 0)) <= 10*24*time.Hour {
+		return true
+	}
+	if iat := a.AccessTokenIssuedAt(); !iat.IsZero() && time.Since(iat) >= aged {
+		return true
+	}
+	return false
+}
+
+// keepaliveAgedGap 按年龄续期之间的最小间隔（错峰，避免同秒批量刷新）。
+var keepaliveAgedGap = 5 * time.Minute
 
 // SetKeepaliveRefreshWindow 热更新周期保活的临期窗口
 // （schedule.keepalive_refresh_window，面板保存配置后调用）。
@@ -866,6 +902,7 @@ func (s *Scheduler) runKeepalive(spread, selective bool) {
 		}
 	}
 	includeDisabled := s.includeDisabledInTasks()
+	var lastAgedRenew time.Time
 	list := s.cfg.Pool.List()
 	var plan *spreadPlan
 	if spread {
@@ -892,8 +929,17 @@ func (s *Scheduler) runKeepalive(spread, selective bool) {
 		}
 		// NeedsRefresh 对已过期/无 expiry 返回 true，天然兜底；静态 Key 恒 false
 		// 且上面已按无 RT 跳过。
-		if selective && !a.NeedsRefresh(window) {
+		agedDue := keepaliveAgedDue(a, s.keepaliveAged())
+		if selective && !a.NeedsRefresh(window) && !agedDue {
 			continue
+		}
+		if agedDue && !a.NeedsRefresh(window) {
+			if !lastAgedRenew.IsZero() {
+				if wait := keepaliveAgedGap - time.Since(lastAgedRenew); wait > 0 {
+					time.Sleep(wait)
+				}
+			}
+			lastAgedRenew = time.Now()
 		}
 		if err := s.cfg.Upstream.RefreshToken(a); err != nil {
 			var ue *upstream.Error
@@ -918,6 +964,13 @@ func (s *Scheduler) runKeepalive(spread, selective bool) {
 			continue
 		}
 		s.cfg.Pool.ClearSessionDead(st.UID) // 刷新成功清误判计数，失败不该累计
+		if agedDue {
+			age := ""
+			if iat := a.AccessTokenIssuedAt(); !iat.IsZero() {
+				age = fmt.Sprintf("，上一枚 AT 签发 %.1f 小时前", time.Since(iat).Hours())
+			}
+			log.Printf("keepalive %s: 按年龄续期成功（阈值 %s%s）", logfmt.Label(st.UID, st.Nickname), s.keepaliveAged(), age)
+		}
 		if err := a.SaveAtomicRetry(); err != nil {
 			log.Printf("keepalive %s save: %v", logfmt.Label(st.UID, st.Nickname), err)
 		}

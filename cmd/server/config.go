@@ -100,8 +100,12 @@ type Config struct {
 		// 到点的保活只刷新剩余有效期 <= 窗口（或已过期/无 expiry）的凭证；面板
 		// 手动「全部保活」始终全量，不受影响。空 = 默认 "168h"；非法或 <=0 fail fast。
 		KeepaliveRefreshWindow string `json:"keepalive_refresh_window"`
-		BlackcatHours          []int  `json:"blackcat_hours"` // [23] 夜猫子窗口（23:00–08:00 计数）
-		GrowthHours            []int  `json:"growth_hours"`   // [1] 成长任务队列（Sequential 族每日零点解锁，01:00 自动扫描执行）
+		// KeepaliveAgedHours 按 token 年龄续期的小时数（如 24 = 签发满 1 天即续期）：
+		// 0 = 关闭（默认）。开启后保活还会对年龄达阈或 refresh token 到期 < 10 天的号续期，
+		// 每次「按年龄」续期之间至少间隔 5 分钟（错峰）。与临期窗口互不替代。
+		KeepaliveAgedHours int   `json:"keepalive_aged_hours"`
+		BlackcatHours      []int `json:"blackcat_hours"` // [23] 夜猫子窗口（23:00–08:00 计数）
+		GrowthHours        []int `json:"growth_hours"`   // [1] 成长任务队列（Sequential 族每日零点解锁，01:00 自动扫描执行）
 		// AccountSpreadMinutes 账号级随机摊开窗口（issue #45）：>0 时每个账号在
 		// 「时点 + [0, 窗口)」的确定性偏移处执行；0 = 关闭（整点按顺序执行）。
 		AccountSpreadMinutes int `json:"account_spread_minutes"`
@@ -806,6 +810,9 @@ func (c *Config) normalize() error {
 	}
 	if c.KeepaliveRefreshWindowDur, err = time.ParseDuration(c.Schedule.KeepaliveRefreshWindow); err != nil {
 		return fmt.Errorf("schedule.keepalive_refresh_window: %w", err)
+	}
+	if c.Schedule.KeepaliveAgedHours < 0 {
+		return fmt.Errorf("schedule.keepalive_aged_hours: %d 不能为负", c.Schedule.KeepaliveAgedHours)
 	}
 	if c.KeepaliveRefreshWindowDur <= 0 {
 		return fmt.Errorf("schedule.keepalive_refresh_window: %q 必须为正时长（如 168h）", c.Schedule.KeepaliveRefreshWindow)

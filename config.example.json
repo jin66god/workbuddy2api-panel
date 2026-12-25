@@ -47,6 +47,7 @@
       22
     ],
     "keepalive_refresh_window": "168h",
+    "keepalive_aged_hours": 0,
     "blackcat_hours": [
       23
     ],

@@ -1,6 +1,7 @@
 package upstream
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -128,16 +129,17 @@ func TestRefreshAdoptsNewerDiskTokenAfterSessionDead(t *testing.T) {
 	})
 	a := &auth.Auth{UID: "uid-a", AccessToken: "at0", RefreshToken: "rt0", ExpiresAt: 1, FilePath: fp}
 
+	// 新语义：花 RT 之前先读盘，盘上已有别的进程换好的凭证就直接采纳，不再花旧 RT。
 	if err := c.RefreshToken(a); err != nil {
-		t.Fatalf("refresh should recover from disk token: %v", err)
+		t.Fatalf("refresh should adopt disk token: %v", err)
 	}
-	if a.RefreshToken != "rt2" || a.AccessToken != "at2" {
-		t.Errorf("tokens not updated after retry: at=%q rt=%q", a.AccessToken, a.RefreshToken)
+	if a.RefreshToken != "rt-disk" || a.AccessToken != "at-disk" {
+		t.Errorf("tokens not adopted from disk: at=%q rt=%q", a.AccessToken, a.RefreshToken)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(seen) != 2 || seen[0] != "rt0" || seen[1] != "rt-disk" {
-		t.Errorf("refresh attempts = %v, want [rt0 rt-disk]", seen)
+	if len(seen) != 0 {
+		t.Errorf("refresh attempts = %v, want none (adopted disk token)", seen)
 	}
 }
 
@@ -165,8 +167,9 @@ func TestRefreshDoesNotRetryWhenDiskTokenUnchanged(t *testing.T) {
 	if err == nil {
 		t.Fatal("want error")
 	}
-	if !isSessionDead(err) {
-		t.Errorf("want ErrSessionDead, got %v", err)
+	var ue *Error
+	if !errors.As(err, &ue) || ue.Kind != ErrSessionUncertain {
+		t.Errorf("want ErrSessionUncertain（无 invalid_grant/revoked 的 12153 不算死）, got %v", err)
 	}
 	if got := atomic.LoadInt32(&hits); got != 1 {
 		t.Errorf("refresh attempts = %d, want 1 (no retry when disk token unchanged)", got)

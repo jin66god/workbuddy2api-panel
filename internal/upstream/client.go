@@ -34,6 +34,7 @@ const (
 	ErrHardCredit                       // 余额不足（402 或 body 关键词）→ 长冷却
 	ErrSoftRate                         // 429 软限流 → 短冷却
 	ErrSessionDead                      // 401 + 12153 offline session 失效 → 禁用
+	ErrSessionUncertain                 // 12153 但文案未给出 invalid_grant/revoked：不确定，退避重试、不计死
 	ErrTokenRejected                    // 401 无业务信封（APISIX 网关直接判 token 无效）→ 先强制 refresh 一次，失败才按 session dead 累计
 	ErrNotFound                         // 404 上游偶发 → 短冷却，不累计错误计数（防雪崩）
 	ErrServer                           // 5xx 上游故障
@@ -63,6 +64,8 @@ func (k ErrKind) String() string {
 		return "soft_rate"
 	case ErrSessionDead:
 		return "session_dead"
+	case ErrSessionUncertain:
+		return "session_uncertain"
 	case ErrTokenRejected:
 		return "token_rejected"
 	case ErrNotFound:
@@ -821,6 +824,12 @@ func Classify(status int, body string) ErrKind {
 	// sessionDead——此层 marker 是精确词，比限流层的大范围子串更具体，具体优先于宽泛）。
 	for _, m := range sessionDeadMarkers {
 		if strings.Contains(body, m) {
+			// 12153 只是「刷新失败」的通用错误码：只有 invalid_grant / revoked 才是
+			// 会话确实被吊销的判词；其它 12153（如 token format error / 10000 包装）
+			// 归不确定，由调用方退避重试、不计死，避免一次抖动把健康号签出。
+			if m == "12153" && !isSessionGoneBody(body) {
+				return ErrSessionUncertain
+			}
 			return ErrSessionDead
 		}
 	}
@@ -1447,6 +1456,9 @@ const refreshTokenExpiresInMax = 10 * 365 * 24 * time.Hour
 //   - 12153 兜底：若磁盘 auth 文件已被其他进程（server + signin 双进程部署）刷新
 //     过，则采纳磁盘 token 重试一次——进程内单飞挡不住跨进程竞态。
 func (c *Client) RefreshToken(a *auth.Auth) error {
+	if rt := a.RefreshTokenValue(); rt != "" && rtRenewedReuse(a, rt) {
+		return nil
+	}
 	key := a.UID
 	if key == "" {
 		// 无 UID 的临时 auth：退化为按对象指针去重，仍保证同一对象串行。
@@ -1522,6 +1534,9 @@ func adoptNewerTokensFromDisk(a *auth.Auth) bool {
 	if disk.ExpiresAt > 0 {
 		a.ExpiresAt = disk.ExpiresAt
 	}
+	if disk.RefreshExpiresAt > 0 {
+		a.RefreshExpiresAt = disk.RefreshExpiresAt
+	}
 	return true
 }
 
@@ -1534,6 +1549,17 @@ func (c *Client) refreshTokenOnce(a *auth.Auth) error {
 	a.Unlock()
 	if strings.TrimSpace(rtSnapshot) == "" {
 		return fmt.Errorf("no refreshToken")
+	}
+	// 跨进程特性：磁盘可能已被别的进程/命令换成新 RT。持本进程单飞锁后先读盘，
+	// 盘上有更新的凭证就直接采纳、不再花掉手里的旧 RT——旧 RT 一旦被再次花掉，
+	// 上游会把整条登录链作废（12153 revoked）。
+	if a.FilePath != "" && adoptNewerTokensFromDisk(a) {
+		log.Printf("INFO: [upstream] refresh acct=%s: 采纳磁盘上更新的凭证，跳过本次刷新（避免旧 RT 重放）",
+			logfmt.Label(a.UID, a.Nickname))
+		return nil
+	}
+	if err := rtGuardCheck(a, rtSnapshot); err != nil {
+		return err
 	}
 
 	endpoint := c.chatBase(a) + "/v2/plugin/auth/token/refresh"
@@ -1562,13 +1588,15 @@ func (c *Client) refreshTokenOnce(a *auth.Auth) error {
 	// 网络 I/O（锁外，30s 上限）。
 	data, err := c.doJSON(req)
 	if err != nil {
-		return err
+		return rtGuardOnError(a, rtSnapshot, err)
 	}
 	var tok struct {
-		AccessToken  string `json:"accessToken"`
-		RefreshToken string `json:"refreshToken"`
-		ExpiresIn    int64  `json:"expiresIn"`
-		Domain       string `json:"domain"`
+		AccessToken      string `json:"accessToken"`
+		RefreshToken     string `json:"refreshToken"`
+		ExpiresIn        int64  `json:"expiresIn"`
+		RefreshExpiresIn int64  `json:"refreshExpiresIn"`
+		RefreshExpiresAt int64  `json:"refreshExpiresAt"`
+		Domain           string `json:"domain"`
 	}
 	if err := json.Unmarshal(data, &tok); err != nil || tok.AccessToken == "" {
 		// 异常响应里若上游已下发新 refreshToken（不含/缺 accessToken），仍必须保存新 RT：
@@ -1607,6 +1635,19 @@ func (c *Client) refreshTokenOnce(a *auth.Auth) error {
 	if tok.ExpiresIn > 0 && time.Duration(tok.ExpiresIn)*time.Second < refreshTokenExpiresInMax {
 		a.ExpiresAt = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).Unix()
 	}
+	// refresh token 到期：优先响应给的 refreshExpiresAt（毫秒或秒自动归一），
+	// 否则 refreshExpiresIn 推算；都没有则保留旧值。
+	if tok.RefreshExpiresAt > 0 {
+		a.RefreshExpiresAt = tok.RefreshExpiresAt
+		if a.RefreshExpiresAt > 1e12 {
+			a.RefreshExpiresAt /= 1000
+		}
+	} else if tok.RefreshExpiresIn > 0 && time.Duration(tok.RefreshExpiresIn)*time.Second < refreshTokenExpiresInMax {
+		a.RefreshExpiresAt = time.Now().Add(time.Duration(tok.RefreshExpiresIn) * time.Second).Unix()
+	}
+	a.Unlock()
+	a.Lock()
+	atNew, rtNew, expNew, domNew := a.AccessToken, a.RefreshToken, a.ExpiresAt, a.Domain
 	a.Unlock()
 	if a.FilePath != "" {
 		if serr := a.SaveAtomic(); serr != nil {
@@ -1616,6 +1657,8 @@ func (c *Client) refreshTokenOnce(a *auth.Auth) error {
 			)
 		}
 	}
+	rtGuardOnSuccess(a, rtSnapshot)
+	rtRenewedStore(a, rtSnapshot, a.UID, atNew, rtNew, expNew, domNew)
 	return nil
 }
 

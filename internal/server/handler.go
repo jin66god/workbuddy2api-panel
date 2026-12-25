@@ -2470,7 +2470,7 @@ func refreshFailureIsVerdict(err error) bool {
 	if ue.Status >= 500 || ue.Status == http.StatusTooManyRequests {
 		return false
 	}
-	if ue.Kind == upstream.ErrTokenRejected || ue.Kind == upstream.ErrWafBlock {
+	if ue.Kind == upstream.ErrTokenRejected || ue.Kind == upstream.ErrWafBlock || ue.Kind == upstream.ErrSessionUncertain {
 		return false
 	}
 	return ue.Status >= 400 && ue.Status < 500
@@ -2536,6 +2536,11 @@ func (h *Handler) applyErrorPolicy(uid string, kind upstream.ErrKind, body, mode
 		}
 	case upstream.ErrSessionDead:
 		h.cfg.Pool.Disable(uid, "12153 session dead")
+	case upstream.ErrSessionUncertain:
+		// 12153 但文案未给出 invalid_grant/revoked：不确定失败，不罚号、不计 session dead；
+		// Client 侧已按 1→2→4…退避，连续 6 次才升级为 ErrSessionDead。
+		log.Printf("INFO: [server] 账号 %s refresh 12153 不确定失败（未给出 invalid_grant/revoked）→ 不罚号，退避后重试: %s",
+			logfmt.Label(uid, ""), logfmt.Truncate(body, 200))
 	case upstream.ErrNotFound:
 		// 404 短冷却（软冷却），防雪崩。固定 notFoundCooldown，不随 soft_rate 退避：
 		// 偶发路径缺失不是限流信号，不该按限流惩罚升级。

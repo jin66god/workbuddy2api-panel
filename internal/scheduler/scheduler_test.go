@@ -337,49 +337,34 @@ func TestRunKeepaliveSessionDeadDisables(t *testing.T) {
 	}
 }
 
-// TestRunKeepaliveSessionDeadResetBySuccess 两次 12153 后刷新成功 → 计数清零，
-// 再来的 12153 从第 1 次重新计（不会因历史失败被继续追杀）。
-func TestRunKeepaliveSessionDeadResetBySuccess(t *testing.T) {
-	var fails atomic.Int32
+// TestRunKeepaliveRefusedTokenNotReplayed 明确判词（invalid_grant/revoked）的 12153
+// 记为已拒 RT：后续保活不再重放这个 RT 打上游，但仍按 session dead 计数直到禁用。
+func TestRunKeepaliveRefusedTokenNotReplayed(t *testing.T) {
+	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if fails.Add(1) == 3 { // 第 3 次（本次调度循环的第二轮）刷新成功
-			w.Write([]byte(`{"code":0,"data":{"accessToken":"new","expiresIn":3600}}`))
-			return
-		}
+		hits.Add(1)
 		w.WriteHeader(401)
-		w.Write([]byte(`{"code":12153,"msg":"Offline user session not found"}`))
+		w.Write([]byte(`{"code":12153,"msg":"refresh token failed: invalid_grant: refresh token revoked (http 401)"}`))
 	}))
 	defer srv.Close()
 
 	p := pool.New("")
-	a := &auth.Auth{UID: "u1", AccessToken: "old", RefreshToken: "rt", ExpiresAt: 1}
+	a := &auth.Auth{UID: "u1", AccessToken: "old", RefreshToken: "rt-gone", ExpiresAt: 1}
 	p.Add(a)
-
-	up := &upstream.Client{
-		HTTP:          srv.Client(),
-		ChatBaseCN:    srv.URL,
-		BillingBaseCN: srv.URL,
-	}
+	up := &upstream.Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL}
 	s := New(Config{Pool: p, Upstream: up})
-	s.RunKeepaliveNow() // 12153 #1
-	s.RunKeepaliveNow() // 12153 #2
-	if st, _ := p.Status("u1"); st.Disabled {
-		t.Fatalf("precondition: 前 2 次不应禁用: %+v", st)
+	upstream.ResetRefreshGuard()
+	s.RunKeepaliveNow()
+	s.RunKeepaliveNow()
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("已拒 RT 不应重放：upstream hits=%d want 1", got)
 	}
-	s.RunKeepaliveNow() // 刷新成功 → 清计数
-	// 刷新成功后拿到的 AT 有效期 1h，按新判据（AT 仍有效 = 账号还能用）这期间
-	// 不再累计 12153；这里把 AT 标成已过期，模拟「新 token 也过期了」的下一轮，
-	// 继续验证计数语义本身。
-	a.ExpiresAt = 1
-	// 接下来连续 2 次 12153：从新计数重新算，仍不应禁用（历史计数已清）。
-	s.RunKeepaliveNow() // 12153 #1（新计数）
-	s.RunKeepaliveNow() // 12153 #2（新计数）
 	if st, _ := p.Status("u1"); st.Disabled {
-		t.Fatalf("刷新成功清计数后连续 2 次 12153 不应禁用: %+v", st)
+		t.Fatalf("连续 2 次不应禁用: %+v", st)
 	}
-	s.RunKeepaliveNow() // 12153 #3（新计数）→ 禁用
+	s.RunKeepaliveNow()
 	if st, _ := p.Status("u1"); !st.Disabled {
-		t.Fatalf("新计数第 3 次 12153 应禁用: %+v", st)
+		t.Fatalf("连续 3 次应禁用: %+v", st)
 	}
 }
 
