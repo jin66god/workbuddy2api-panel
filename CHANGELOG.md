@@ -10,7 +10,7 @@
 - **出站指纹**：跟版 CN 5.13.2 / GL 5.13.4（CLI 2.185.0）；chat UA 两版统一 `WorkBuddy/<ver> WorkBuddy/<ver> CLI/2.185.0`（品牌 slug 只保留在 RPC 族）；补 `X-Agent-Core` / `X-Feature-Module`、`baggage` 扩为 8 成员、RPC 全链路带 `X-Device-Token`；global 模型目录探测的桌面端 UA 固定为 CN 形态。
 - **chat 请求体**：缺省补 `cache_retention` / `reasoning_summary` / `extra_vars`（已有不覆盖）。
 - **缓存重算告警归因**：`cache miss` 日志带账号、会话哈希、原因（ttl / switch / same / nohist / nosess）、间隔与上次账号；服务端错误 body 日志放宽到 1KB。
-- **面板配置与文案**：「配置 → 排程 → Token 保活」新增「按 token 年龄续期（小时，0 = 关闭）」输入框，保存热生效；「出站 User-Agent」占位文案同步为 `CN 5.13.2 · global 5.13.4，CLI 2.185.0`；README 与注释中的版本号清理。
+- **面板配置与文案**：「配置 → 排程 → Token 保活」新增「按 token 年龄续期（小时，0 = 关闭）」输入框，保存热生效。
 
 ### 新增
 
