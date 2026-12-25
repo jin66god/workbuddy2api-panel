@@ -374,7 +374,8 @@ func mergeToolCallDelta(merged, delta map[string]any) {
 //     键缺失是比空串更安全的形态：`??` 与 truthy 守卫对缺失键必然保留旧值，
 //     而对空串，`??` 会误判为重设并清空工具名。
 //
-// seen 记录每个 index 是否已发过首片（与 name 是否非空无关）；删除是幂等的。
+// seen 记录每个 index 是否**已透传过非空 name**；删除是幂等的。首片只有 id/arguments
+// 而没有 name 时不记 seen——后到的 name 不能被当「重复分片」删掉。
 // 只动 function.name 键，id/type/arguments 原样透传。
 func stripToolCallNames(obj map[string]any, seen map[int]bool) {
 	choices, _ := obj["choices"].([]any)
@@ -404,9 +405,13 @@ func stripToolCallNames(obj map[string]any, seen map[int]bool) {
 				}
 				continue
 			}
-			// 首现：保留 name 键原样（上游首片通常带非空 name；空 name 也照发，
-			// 与 OpenAI 对「首帧无 name」的容忍一致），随后分片统一删除。
-			seen[idx] = true
+			// 首现：只有真的放出了非空 name 才记 seen——首片只有 id/arguments
+			// （上游残缺形态）时名字在后片到达，照常透传，否则会被当重复分片删掉。
+			if fn, _ := tc["function"].(map[string]any); fn != nil {
+				if name, _ := fn["name"].(string); name != "" {
+					seen[idx] = true
+				}
+			}
 		}
 	}
 }
