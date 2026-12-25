@@ -201,9 +201,6 @@ func repackToolResultBlocks(messages []any) ([]any, bool) {
 				i++
 				continue
 			}
-			if len(results) == 0 {
-				break // assistant 后没有结果：交由 cleanupOrphanToolCalls 处理
-			}
 			// 下一组 assistant.tool_calls 是新的组头，绝不能当插入物吞掉：一旦被收进
 			// between，它永远不再被外层循环当作组头处理，它自己那批结果也就永远得不
 			// 到重排（真实会话 msg[181] 正是这样漏掉的）。必须 break 交还外层循环。
@@ -212,6 +209,18 @@ func repackToolResultBlocks(messages []any) ([]any, bool) {
 					break
 				}
 			}
+			if len(results) == 0 && role == "user" {
+				// 轮次边界：本批连一条结果都还没收到就遇到用户消息，说明这批调用
+				// 没结果（或结果在别处）；不再往后扫，保持原顺序交
+				// cleanupOrphanToolCalls。跨轮 tool_call_id 会复用，继续扫会把下一轮
+				// 的东西算进本批。
+				break
+			}
+			// 还没收到首条结果时遇到 system 等插入消息（PreToolUse hook 注入的
+			// developer 经 normalizeRoles 归一化成 system）不能提前 break —— 否则
+			// 首条 tool 结果之前的插入物永远留在原位，出站 assistant → system → tool
+			// 被判 11148。先记进 between，等本批结果收齐后一起后移；若最终一条结果
+			// 也没有，between 原样落在原位、changed 保持 false。
 			// 同批结果尚未收齐时，中间消息视为插入物，暂存待后移。
 			between = append(between, messages[i])
 			sawNonTool = true
