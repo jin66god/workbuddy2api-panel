@@ -18,8 +18,8 @@ func TestCheckinUAAndBillingPathSelection(t *testing.T) {
 	gl := &auth.Auth{Domain: "www.workbuddy.ai"}
 	const head = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
 	const tail = " Chrome/138.0.7204.251 Electron/37.10.3 Safari/537.36"
-	wantCN := head + "WorkBuddy/5.13.1" + tail
-	wantGL := head + "WorkBuddyAI/5.12.5 workbuddy-ai/5.12.5" + tail
+	wantCN := head + "WorkBuddy/5.13.2" + tail
+	wantGL := head + "WorkBuddyAI/5.13.4 workbuddy-ai/5.13.4" + tail
 	if got := c.checkinUA(cn); got != wantCN {
 		t.Fatalf("CN checkinUA=%q want %q", got, wantCN)
 	}
@@ -42,10 +42,10 @@ func TestCheckinUAAndBillingPathSelection(t *testing.T) {
 // /v3/config 探测 UA 两域都是 RPC 三段式；请求必须带 X-Requested-With。
 func TestV3ConfigProbeUAAndRequestedWith(t *testing.T) {
 	c := &Client{}
-	if got := c.v3ProbeUA(&auth.Auth{Domain: "www.workbuddy.cn"}); got != "WorkBuddy/5.13.1 WorkBuddy/5.13.1 CLI/2.185.0" {
+	if got := c.v3ProbeUA(&auth.Auth{Domain: "www.workbuddy.cn"}); got != "WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0" {
 		t.Fatalf("CN v3ProbeUA=%q", got)
 	}
-	if got := c.v3ProbeUA(&auth.Auth{Domain: "www.workbuddy.ai"}); got != "workbuddy-ai/5.12.5 workbuddy-ai/5.12.5 CLI/2.181.0" {
+	if got := c.v3ProbeUA(&auth.Auth{Domain: "www.workbuddy.ai"}); got != "workbuddy-ai/5.13.4 workbuddy-ai/5.13.4 CLI/2.185.0" {
 		t.Fatalf("GL v3ProbeUA=%q", got)
 	}
 	var sawUA, sawXRW string
@@ -60,7 +60,7 @@ func TestV3ConfigProbeUAAndRequestedWith(t *testing.T) {
 	if _, err := c2.fetchV3ConfigModelMap(&auth.Auth{AccessToken: "at", UID: "u1", Domain: "www.workbuddy.cn"}, ""); err != nil {
 		t.Fatalf("fetchV3ConfigModelMap: %v", err)
 	}
-	if sawUA != "WorkBuddy/5.13.1 WorkBuddy/5.13.1 CLI/2.185.0" {
+	if sawUA != "WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0" {
 		t.Fatalf("v3/config UA=%q", sawUA)
 	}
 	if sawXRW != "XMLHttpRequest" {

@@ -44,10 +44,10 @@ const ClientUA = "CLI/" + ClientVersion + " CodeBuddy/" + ClientVersion
 // + resources/install-manifest.json appVersion 三处一致；内置 CLI 段随包走。
 // 国内 5.13.1（内置 CLI 2.185.0）与国际 5.12.5（内置 CLI 2.181.0）。
 const (
-	ClientVersionWorkBuddyCN  = "5.13.1"
-	ClientVersionWorkBuddyGL  = "5.12.5"
+	ClientVersionWorkBuddyCN  = "5.13.2"
+	ClientVersionWorkBuddyGL  = "5.13.4"
 	ClientVersionBuiltinCLICN = "2.185.0"
-	ClientVersionBuiltinCLIGL = "2.181.0"
+	ClientVersionBuiltinCLIGL = "2.185.0"
 )
 
 // 站点标识（对外 API 取值）。

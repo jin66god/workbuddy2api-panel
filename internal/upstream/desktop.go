@@ -54,15 +54,15 @@ const (
 	// 注：CN 新值取自客户端安装包 cli/product.json（genieVersion 5.12.3、
 	// commit ecf7b820…、date 2026-12-02T17:49:27.233Z），与「关于」页版本一致；
 	// 未抓 5.12.3 真机 /v2/report，releaseDate 历史上与真机事件值相差约 5 秒。
-	desktopVersionCN     = "5.13.1"
-	desktopCommitCN      = "61cd03a9f38abd03b26b467a1606cd7ee9ebdf1b"
-	desktopReleaseDateCN = int64(1796898248490)
+	desktopVersionCN     = "5.13.2"
+	desktopCommitCN      = "396a5079cb16c7d9d49ab5d5883f41eebff8c92c"
+	desktopReleaseDateCN = int64(1797426483995)
 	// global 三元组 2026-12-07 取自国际版 5.12.3 安装包 cli/product.json（genieVersion
 	// 5.12.3、commit 0c00400a…、date 2026-12-04T05:19:57.057Z）。旧值 5.11.7（525fde10… /
 	// 1795618165629）来自 2026-12-02 真机抓包，已过期。
-	desktopVersionGlobal     = "5.12.5"
-	desktopCommitGlobal      = "fa32a818e8923b79bf4e17240ef9391f9ed128cb"
-	desktopReleaseDateGlobal = int64(1797266420316)
+	desktopVersionGlobal     = "5.13.4"
+	desktopCommitGlobal      = "82cc282b2b5e822760b39059de5cc49f834915c5"
+	desktopReleaseDateGlobal = int64(1798101950150)
 )
 
 // desktopTriple 按 realm 返回桌面端上报版本三元组（CN 默认，nil 账号按 CN）。

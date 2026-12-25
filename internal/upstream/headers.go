@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,14 +23,14 @@ import (
 
 const (
 	// defaultClientVersionCN 出站 WorkBuddy 客户端版本段（UA 的 `WorkBuddy/<ver>` 与
-	// 白名单头组的 X-IDE-Version）。对齐 CN 官方桌面端 5.13.1（内置 CLI 2.185.0）。
+	// 白名单头组的 X-IDE-Version）。对齐 CN 官方桌面端 5.13.2（内置 CLI 2.185.0）。
 	// config upstream.client_version 可覆盖（空 = 内置默认，CN/global 共用覆盖值）。
-	defaultClientVersionCN = "5.13.1"
+	defaultClientVersionCN = "5.13.2"
 	// defaultGlobalClientVersion 国际版官方客户端版本。两版发版节奏不同，共用一个值
 	// 会让国际版号的 UA 对不上当前分发包。
 	// 5.12.5 取值证据（国际版安装包 cli/product.json：genieVersion 5.12.5、内置 CLI
 	// 仍为 2.181.0）。
-	defaultGlobalClientVersion = "5.12.5"
+	defaultGlobalClientVersion = "5.13.4"
 	// defaultClientVersion CN 口径别名：无账号上下文的调用与既有测试按 CN 取值，
 	// 避免为了一个 realm 维度改动二十多处调用点。
 	defaultClientVersion = defaultClientVersionCN
@@ -39,7 +40,7 @@ const (
 	// GL 5.12.5 带 2.181.0。
 	// config upstream.cli_version 可覆盖（空 = 按 realm 取内置默认）。
 	defaultCliVersionCN     = "2.185.0"
-	defaultCliVersionGlobal = "2.181.0"
+	defaultCliVersionGlobal = "2.185.0"
 	// defaultCliVersion CN 口径别名（兼容既有调用与测试）。
 	defaultCliVersion = defaultCliVersionCN
 
@@ -68,12 +69,19 @@ const (
 	clientLang    = "js"
 	clientRuntime = "node"
 	clientNodeVer = "v22.21.1"
-	clientSDKVer  = "6.25.0"
+	clientSDKVer  = "7.39.0"
 
 	agentTypeMain      = "main"
 	agentTypeAuxiliary = "auxiliary"
 	agentIntentCraft   = "craft"
 	agentRuntimeLocal  = "local-agent"
+
+	// agentCoreValue / featureModuleValue 5.13.x CLI 的 ModelProvider 给每条模型请求
+	// 无条件写的两个头：X-Agent-Core 恒 "agent-cli"；X-Feature-Module 按场景
+	// main → "local-task"，auxiliary → 空串。
+	agentCoreValue         = "agent-cli"
+	featureModuleValue     = ""
+	featureModuleLocalTask = "local-task"
 )
 
 // AgentTypeMain / AgentTypeAuxiliary 供 ChatMeta.AgentType 使用：空串等价 main；
@@ -324,6 +332,9 @@ func (c *Client) CommonHeaders(req *http.Request, a *auth.Auth) {
 	req.Header.Set("X-Product", "SaaS")
 	req.Header.Set("User-Agent", c.rpcUAFor(a))
 	c.injectClientIdentityHeaders(req, a)
+	// 设备风控头：真机 RPC 族（chat/busy、v3/config、report、refresh）恒带
+	// X-Device-Token；账号/配置里没有 device_token 时注入函数直接跳过（不伪造）。
+	c.injectDeviceToken(req, a)
 }
 
 // acceptLanguageFor 按账号 realm 返回 Accept-Language。
@@ -589,16 +600,24 @@ func (c *Client) injectClientSDKHeaders(req *http.Request, agentType string) {
 	req.Header.Set("x-stainless-runtime", clientRuntime)
 	req.Header.Set("x-stainless-runtime-version", clientNodeVer)
 	req.Header.Set("x-stainless-retry-count", "0")
+	// 5.13.x CLI 的 ModelProvider 给每条模型请求无条件写的两个头。
+	req.Header.Set("X-Agent-Core", agentCoreValue)
+	fm := featureModuleValue
+	if agentType == agentTypeMain {
+		fm = featureModuleLocalTask
+	}
+	req.Header.Set("X-Feature-Module", fm)
 }
 
 // injectBaggage 注入 W3C `baggage` 头，对齐客户端 chat 出站形态。
 //
-// 真机逐字（main 与 auxiliary 两条链同形，只有 4 个成员且两个 buddy 键留空值）：
+// 5.13.x 真机（main 与 auxiliary 两条链同形，只有 client_send_time 不同）是 8 个成员，
+// 顺序固定：
 //
-//	baggage: buddyId=,buddyName=,codebuddy.session_id=<X-Conversation-ID>,
-//	         codebuddy.conversation_request_id=<X-Conversation-Request-ID>
-//
-// 成员集合本身就是可比对的形态，多补成员反而不一致。
+//	baggage: buddyId=,buddyName=,workbuddy.prompt_request_id=<traceId>,
+//	         workbuddy.client_send_time=<ms>,codebuddy.session_id=<conv>,
+//	         workbuddy.client_platform=pc,codebuddy.conversation_request_id=<req>,
+//	         x-agent-intent=craft
 func (c *Client) injectBaggage(req *http.Request, meta ChatMeta) {
 	conv := meta.ConversationID
 	if conv == "" {
@@ -608,8 +627,17 @@ func (c *Client) injectBaggage(req *http.Request, meta ChatMeta) {
 	if reqID == "" {
 		reqID = req.Header.Get("X-Conversation-Request-ID")
 	}
-	req.Header.Set("baggage", "buddyId=,buddyName=,codebuddy.session_id="+conv+
-		",codebuddy.conversation_request_id="+reqID)
+	trace := req.Header.Get("X-Trace-ID")
+	if trace == "" {
+		trace = req.Header.Get("X-B3-TraceId")
+	}
+	req.Header.Set("baggage", "buddyId=,buddyName="+
+		",workbuddy.prompt_request_id="+trace+
+		",workbuddy.client_send_time="+strconv.FormatInt(time.Now().UnixMilli(), 10)+
+		",codebuddy.session_id="+conv+
+		",workbuddy.client_platform=pc"+
+		",codebuddy.conversation_request_id="+reqID+
+		",x-agent-intent="+agentIntentCraft)
 }
 
 // conversationSource 本次请求的会话派生源：粘性会话键优先，其次入站会话 ID。

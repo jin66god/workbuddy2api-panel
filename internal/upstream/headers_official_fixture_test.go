@@ -121,8 +121,15 @@ func TestChatHeadersMatchOfficialFixture(t *testing.T) {
 	if v := req.Header.Get("X-Agent-Type"); v != "main" {
 		t.Errorf("X-Agent-Type=%q want main", v)
 	}
-	if v := req.Header.Get("baggage"); !strings.HasPrefix(v, "buddyId=,buddyName=,codebuddy.session_id=") {
+	if v := req.Header.Get("baggage"); !strings.HasPrefix(v, "buddyId=,buddyName=,workbuddy.prompt_request_id=") ||
+		!strings.Contains(v, ",workbuddy.client_platform=pc") || !strings.HasSuffix(v, ",x-agent-intent=craft") {
 		t.Errorf("baggage 形态与真机不符: %q", v)
+	}
+	if v := req.Header.Get("X-Agent-Core"); v != agentCoreValue {
+		t.Errorf("X-Agent-Core=%q want %q", v, agentCoreValue)
+	}
+	if v := req.Header.Get("X-Feature-Module"); v != featureModuleLocalTask {
+		t.Errorf("X-Feature-Module=%q want %q（main 对话）", v, featureModuleLocalTask)
 	}
 }
 
@@ -153,7 +160,7 @@ func TestRefreshHeadersMatchOfficialFixture(t *testing.T) {
 	if len(missing) > 0 {
 		t.Errorf("缺少真机必带的头：%v", missing)
 	}
-	if v := req.Header.Get("User-Agent"); v != "workbuddy-ai/5.12.5 workbuddy-ai/5.12.5 CLI/2.181.0" {
+	if v := req.Header.Get("User-Agent"); v != "workbuddy-ai/5.13.4 workbuddy-ai/5.13.4 CLI/2.185.0" {
 		t.Errorf("refresh UA=%q want RPC 形态（首段即 slug）", v)
 	}
 	if v := req.Header.Get("X-Product"); v != "SaaS" {

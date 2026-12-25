@@ -1,11 +1,13 @@
 POST /v2/chat/completions HTTP/1.1
+X-Agent-Core: agent-cli
+X-Feature-Module: local-task
 Accept: application/json
 Content-Type: application/json
 X-Requested-With: XMLHttpRequest
 x-stainless-arch: x64
 x-stainless-lang: js
 x-stainless-os: Windows
-x-stainless-package-version: 6.25.0
+x-stainless-package-version: 7.39.0
 x-stainless-retry-count: 0
 x-stainless-runtime: node
 x-stainless-runtime-version: v22.21.1
