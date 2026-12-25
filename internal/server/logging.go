@@ -4,6 +4,8 @@ package server
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -770,40 +773,137 @@ type cacheMissSignal struct {
 	mu      sync.Mutex
 	everHit map[string]bool
 	last    map[string]time.Time
+	seen    map[string]sessSeen
 }
 
-var cacheMissWarn = &cacheMissSignal{everHit: map[string]bool{}, last: map[string]time.Time{}}
+// sessSeen 是「模型 × 会话」上一次观测到的账号与时刻。
+type sessSeen struct {
+	uid string
+	at  time.Time
+}
+
+// cacheSeenCap seen 表上限：会话键来自客户端，不设上限会随会话数无限增长。
+const cacheSeenCap = 8192
+
+func newCacheMissSignal() *cacheMissSignal {
+	return &cacheMissSignal{
+		everHit: map[string]bool{},
+		last:    map[string]time.Time{},
+		seen:    map[string]sessSeen{},
+	}
+}
+
+var cacheMissWarn = newCacheMissSignal()
 
 // cacheMissWarnEvery 冷却间隔；变量供测试缩短。
 var cacheMissWarnEvery = 10 * time.Minute
 
 // noteCacheTokens 记录一次观测：有命中 → 标记该模型可命中；整段未命中且此前
-// 命中过 → 触发 WARN（冷却内不重复）。
-func (c *cacheMissSignal) noteCacheTokens(model string, prompt, hit, miss int64) {
+// 命中过 → 触发 WARN（冷却内不重复）。uid/acctLabel 是本次实际服务的账号；
+// sess 是会话键（可为空）；ttl 是会话粘性有效期（粘性关闭时为 0）。归因只读内存
+// 里的上一次观测，O(1)、不落盘。
+func (c *cacheMissSignal) noteCacheTokens(model string, prompt, hit, miss int64, uid, acctLabel, sess string, ttl time.Duration) {
 	if model == "" {
 		return
 	}
+	now := time.Now()
+	key := model + "\x1f" + sess
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	if c.seen == nil {
+		c.seen = map[string]sessSeen{}
+	}
+	if c.everHit == nil {
+		c.everHit = map[string]bool{}
+	}
+	if c.last == nil {
+		c.last = map[string]time.Time{}
+	}
+	prev, hasPrev := c.seen[key]
+	c.seen[key] = sessSeen{uid: uid, at: now}
+	c.pruneSeenLocked(now)
 	if hit > 0 {
 		c.everHit[model] = true
+		c.mu.Unlock()
 		return
 	}
 	// hit==0 才可能是整段重算。小前缀（<1000 tok）的 miss 无告警价值；上游未回
 	// miss 字段时按 prompt 全量视为未命中。
 	if prompt < 1000 {
+		c.mu.Unlock()
 		return
 	}
 	if miss <= 0 {
 		miss = prompt
 	}
 	if !c.everHit[model] {
+		c.mu.Unlock()
 		return
 	}
-	now := time.Now()
 	if t, ok := c.last[model]; ok && now.Sub(t) < cacheMissWarnEvery {
+		c.mu.Unlock()
 		return
 	}
 	c.last[model] = now
-	log.Printf("WARN: [server] cache miss: model=%s 本次大前缀未命中（prompt=%d miss=%d，此前观测到过命中）；上游前缀缓存重算，费用会显著升高", model, prompt, miss)
+	c.mu.Unlock()
+	why, gap, prevUID := cacheMissWhy(prev, hasPrev, uid, sess, ttl, now)
+	log.Printf("WARN: [server] cache miss: acct=%s model=%s sess=%s 本次大前缀未命中 why=%s gap=%s prev=%s（prompt=%d miss=%d）",
+		acctLabel, model, sessTag(sess), why, gap, prevUID, prompt, miss)
+}
+
+// pruneSeenLocked 在 seen 超限时清理旧记录；调用方持锁。
+func (c *cacheMissSignal) pruneSeenLocked(now time.Time) {
+	if len(c.seen) <= cacheSeenCap {
+		return
+	}
+	cutoff := now.Add(-24 * time.Hour)
+	for k, v := range c.seen {
+		if v.at.Before(cutoff) {
+			delete(c.seen, k)
+		}
+	}
+	if len(c.seen) <= cacheSeenCap {
+		return
+	}
+	type kv struct {
+		k  string
+		at time.Time
+	}
+	all := make([]kv, 0, len(c.seen))
+	for k, v := range c.seen {
+		all = append(all, kv{k, v.at})
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].at.Before(all[j].at) })
+	for _, e := range all[:len(all)/2] {
+		delete(c.seen, e.k)
+	}
+}
+
+// cacheMissWhy 把一次未命中归因：ttl=间隔超过粘性有效期、switch=有效期内换号、
+// same=同号且有效期内（前缀变化/上游驱逐）、nohist=本进程无该会话该模型上次观测、
+// nosess=客户端没带会话键。必须先判 TTL 再判换号。
+func cacheMissWhy(prev sessSeen, hasPrev bool, uid, sess string, ttl time.Duration, now time.Time) (why, gap, prevUID string) {
+	if !hasPrev {
+		return "nohist", "-", "-"
+	}
+	gap = now.Sub(prev.at).Round(time.Second).String()
+	prevUID = logfmt.UID8(prev.uid)
+	if sess == "" {
+		return "nosess", gap, prevUID
+	}
+	if ttl > 0 && now.Sub(prev.at) > ttl {
+		return "ttl", gap, prevUID
+	}
+	if prev.uid != uid {
+		return "switch", gap, prevUID
+	}
+	return "same", gap, prevUID
+}
+
+// sessTag 会话键的短标签：日志不落会话原文，只留 8 位哈希。
+func sessTag(s string) string {
+	if s == "" {
+		return "-"
+	}
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:4])
 }

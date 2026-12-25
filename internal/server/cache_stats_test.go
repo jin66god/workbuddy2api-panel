@@ -110,8 +110,8 @@ func TestCacheMissSignalDerivedHitNoWarn(t *testing.T) {
 
 	// 先标记模型可命中，再送入「hit=0 + miss=3 + prompt 大」经反推后的观测
 	// （hit=52697>0）：不应触发 WARN。
-	cacheMissWarn.noteCacheTokens("gpt-6-luna", 52703, 52000, 703)
-	cacheMissWarn.noteCacheTokens("gpt-6-luna", 52703, 52700, 3)
+	cacheMissWarn.noteCacheTokens("gpt-6-luna", 52703, 52000, 703, "uid-1", "acct(uid-1)", "", 0)
+	cacheMissWarn.noteCacheTokens("gpt-6-luna", 52703, 52700, 3, "uid-1", "acct(uid-1)", "", 0)
 	if !cacheMissWarn.last["gpt-6-luna"].IsZero() {
 		t.Fatal("反推后 hit>0 的观测不应触发 WARN（issue #170 假阳性）")
 	}
@@ -128,27 +128,27 @@ func TestCacheMissSignal(t *testing.T) {
 	})
 	cacheMissWarn = &cacheMissSignal{everHit: map[string]bool{}, last: map[string]time.Time{}}
 
-	cacheMissWarn.noteCacheTokens("glm-5.3", 8500, 8000, 500) // 命中 → 标记可命中
+	cacheMissWarn.noteCacheTokens("glm-5.3", 8500, 8000, 500, "uid-1", "acct(uid-1)", "", 0) // 命中 → 标记可命中
 	if cacheMissWarn.last["glm-5.3"] != (time.Time{}) {
 		t.Fatal("命中不应触发 WARN")
 	}
-	cacheMissWarn.noteCacheTokens("glm-5.3", 8500, 0, 8500) // 整段未命中 → 触发
+	cacheMissWarn.noteCacheTokens("glm-5.3", 8500, 0, 8500, "uid-1", "acct(uid-1)", "", 0) // 整段未命中 → 触发
 	if cacheMissWarn.last["glm-5.3"].IsZero() {
 		t.Fatal("曾命中的模型整段未命中应触发 WARN 记录")
 	}
 	first := cacheMissWarn.last["glm-5.3"]
-	cacheMissWarn.noteCacheTokens("glm-5.3", 8500, 0, 8500) // 冷却内 → 不重复
+	cacheMissWarn.noteCacheTokens("glm-5.3", 8500, 0, 8500, "uid-1", "acct(uid-1)", "", 0) // 冷却内 → 不重复
 	if !cacheMissWarn.last["glm-5.3"].Equal(first) {
 		t.Fatal("冷却期内不应重复触发")
 	}
 
 	// 从未命中的模型（新模型首请求天然全 miss）不触发。
-	cacheMissWarn.noteCacheTokens("new-model", 5000, 0, 5000)
+	cacheMissWarn.noteCacheTokens("new-model", 5000, 0, 5000, "uid-1", "acct(uid-1)", "", 0)
 	if !cacheMissWarn.last["new-model"].IsZero() {
 		t.Fatal("从未命中的模型不应触发")
 	}
 	// 小前缀不触发。
-	cacheMissWarn.noteCacheTokens("glm-5.3", 500, 0, 500)
+	cacheMissWarn.noteCacheTokens("glm-5.3", 500, 0, 500, "uid-1", "acct(uid-1)", "", 0)
 	// miss 缺失（上游只回 hit=0、无 miss、无 prompt）不触发。
-	cacheMissWarn.noteCacheTokens("glm-5.3", 0, 0, 0)
+	cacheMissWarn.noteCacheTokens("glm-5.3", 0, 0, 0, "uid-1", "acct(uid-1)", "", 0)
 }

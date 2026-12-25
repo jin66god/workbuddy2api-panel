@@ -107,6 +107,14 @@ func (h *Handler) loadLive() livecfg.Snapshot {
 }
 
 // softCooldown 返回当前生效的软冷却基数（热改优先，<=0 回退默认）。
+// sessionTTL 返回当前会话粘性的有效期；粘性关闭时返回 0（归因按「无粘性」处理）。
+func (h *Handler) sessionTTL() time.Duration {
+	if h.cfg.Session == nil {
+		return 0
+	}
+	return h.cfg.Session.TTL()
+}
+
 func (h *Handler) softCooldown() time.Duration {
 	if d := h.loadLive().SoftCooldown; d > 0 {
 		return d
@@ -1926,7 +1934,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			recordAttempt(acct.UID, stats.Usage(), credit, hasCredit, attemptStarted, stats.TTFB())
 			// WARN 信号放 recordAttempt 之后：st.promptTokens 此时才是本次的观测值。
 			if st.hasCache {
-				cacheMissWarn.noteCacheTokens(bareModel, st.promptTokens, st.cacheHit, st.cacheMiss)
+				cacheMissWarn.noteCacheTokens(bareModel, st.promptTokens, st.cacheHit, st.cacheMiss, acct.UID, logfmt.Label(acct.UID, acct.Nickname), bindKey, h.sessionTTL())
 				h.noteCacheAffinity(bindKey, acct.UID, st.hasCache, st.promptTokens, st.cacheHit)
 			}
 			if n := repair.Converted(); n > 0 {
@@ -2044,7 +2052,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 		recordAttempt(acct.UID, usageDeltaFromResponse(resp), credit, hasCredit, attemptStarted, 0)
 		if st.hasCache {
-			cacheMissWarn.noteCacheTokens(bareModel, st.promptTokens, st.cacheHit, st.cacheMiss)
+			cacheMissWarn.noteCacheTokens(bareModel, st.promptTokens, st.cacheHit, st.cacheMiss, acct.UID, logfmt.Label(acct.UID, acct.Nickname), bindKey, h.sessionTTL())
 			h.noteCacheAffinity(bindKey, acct.UID, st.hasCache, st.promptTokens, st.cacheHit)
 		}
 		writeJSON(w, http.StatusOK, resp)

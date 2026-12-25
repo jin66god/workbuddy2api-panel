@@ -57,6 +57,14 @@ type Router struct {
 	stop    chan struct{}
 }
 
+// TTL 返回会话粘性的有效期（粘性关闭时由调用方判 0）。
+func (r *Router) TTL() time.Duration {
+	if r == nil {
+		return 0
+	}
+	return r.cfg.TTL
+}
+
 // New 构建路由器。若 cfg.Store 为 nil 则用 Noop（纯内存）；cfg.Available 为 nil 视为空池。
 // TTL/GCInterval 非正取默认（30m / 5m）——main 从 config 解析后传入，这里兜底。
 func New(cfg Config) *Router {
