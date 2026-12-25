@@ -139,12 +139,23 @@ func (c *Client) cliVersion() string {
 }
 
 // cliVersionFor 按账号 realm 返回生效的 CLI 版本：显式配置优先，否则 global 用
-// 2.181.0、CN 用 2.185.0（CLI 版本随分发包走）。
+// 2.185.0、CN 用 2.185.0（CLI 版本随分发包走）。
 func (c *Client) cliVersionFor(a *auth.Auth) string {
 	if c != nil && c.CliVersion != "" {
 		return c.CliVersion
 	}
 	if a != nil && a.IsGlobal() {
+		return defaultCliVersionGlobal
+	}
+	return defaultCliVersionCN
+}
+
+// cliVersionForRealm 与 cliVersion 同口径，但按 realm 串取（prepareBody 手上只有 realm）。
+func (c *Client) cliVersionForRealm(realm string) string {
+	if c != nil && c.CliVersion != "" {
+		return c.CliVersion
+	}
+	if realmKey(realm) == "global" {
 		return defaultCliVersionGlobal
 	}
 	return defaultCliVersionCN

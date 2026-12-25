@@ -1258,6 +1258,9 @@ func (c *Client) prepareBody(body []byte, realm, uid, conversationID string) []b
 	// prompt_cache_key 注入（P0 费用优化，费用降 ~17×）：按账号隔离的稳定缓存键，
 	// 让同一客户端对同一账号的连续请求命中上游前缀缓存。
 	body = InjectPromptCacheKey(body, uid, conversationID)
+	// 客户端形态字段（cache_retention / reasoning_summary / extra_vars）：
+	// 放在 effort 归一与 thinking 注入之后（reasoning_summary 的判据要看最终档位）。
+	body = injectClientExtrasBody(body, c.cliVersionForRealm(realm), conversationID, uid)
 	return body
 }
 
