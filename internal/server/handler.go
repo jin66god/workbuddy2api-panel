@@ -961,6 +961,8 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 同号重试（保住账号级前缀缓存，不换号不罚号、不占 MaxRotate 槽位），仍 11133
 	// 才按原样 400 透传。
 	paramInvalidRetried := false
+	// afterToolsRetried 本次请求是否已为 11153（对话必须以 user 结尾）补空 assistant 重试过一次。
+	afterToolsRetried := false
 	// paramInvalidRetryUID 非空 = 下一轮要钉死用这个账号重试（同号才能保住账号级
 	// 前缀缓存，换号就是几十万 token 的全量 miss）。
 	paramInvalidRetryUID := ""
@@ -1383,7 +1385,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 		// 客户端 IP 按请求传递（PassthroughIP 开启时注入；消除共享字段竞态）。
 		attemptStarted := time.Now()
-		rc, status, respBody, terr := h.cfg.Upstream.ChatStreamContext(r.Context(), acct, body, clientIP, chatMeta)
+		rc, status, respBody, terr := h.cfg.Upstream.ChatStreamContext(r.Context(), acct, upstream.ReplyAfterToolsIfKnown(bareModel, body), clientIP, chatMeta)
 		// 分类信封一次成型：upstream 已在错误路径返回 *upstream.Error（Kind +
 		// Retry-After 头解析）。传输层错误（非 *Error）走抖动换号分支；防御分支
 		// （terr 为 nil 但 status>=400，如 ErrNone 兜底）回落本地 Classify，双保险。
@@ -1482,6 +1484,24 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			} else {
 				kind = upstream.Classify(status, string(respBody))
 				uerr = &upstream.Error{Kind: kind, Status: status, Msg: string(respBody)}
+			}
+			// 11153「对话必须以 user 消息结尾」：个别模型拒绝「工具结果后直接跟 user」的
+			// 历史。请求形态问题、换号必再撞 & 会罚健康号，按请求级抢救：在工具结果与
+			// 尾部 user 之间补一条空 assistant 同号重试一次（不罚号、不占轮转槽位），
+			// 并记住该模型后续直接带修好形态发出。
+			if upstream.IsAfterToolsRefused(string(respBody)) {
+				if fixed, ok := upstream.ReplyAfterTools(body); ok {
+					upstream.RememberAfterTools(bareModel)
+					if !afterToolsRetried {
+						afterToolsRetried = true
+						body = fixed
+						paramInvalidRetryUID = acct.UID // 同号重试（形态问题与账号无关，但保住前缀缓存）
+						log.Printf("retry: model=%s acct=%s upstream 11153 must end with user message → 工具结果后补空 assistant 同号重试", bareModel, acct.UID)
+						failKeepBinding(acct.UID)
+						i--
+						continue
+					}
+				}
 			}
 			// 11-128 通道校验失败：请求级错误，**不罚号、不轮转**——出站指纹与首条
 			// 角色决定结果，换任何账号都是同一堵墙，轮转只会把同一个错误放大
