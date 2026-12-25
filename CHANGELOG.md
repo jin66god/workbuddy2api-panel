@@ -2,26 +2,15 @@
 
 ### 修复
 
-- **面板「出站 User-Agent」占位文案同步到当前版本**：改为 `CN 5.13.2 · global 5.13.4，CLI 2.185.0`（之前仍显示 5.12.3 / 2.181.0 的旧文案；实际出站常量在 v1.30.2 已更新）。
-- **国际版 chat 链路 UA 统一为两段驼峰 `WorkBuddy/<ver>`**：5.13.x 真机 CN 5.13.2 / GL 5.13.4 的 chat UA 都是 `WorkBuddy/<ver> WorkBuddy/<ver> CLI/2.185.0`，此前 global 第二段仍发 `workbuddy-ai`；品牌 slug 只保留在 RPC 族（refresh / report / v3-config）。
-- **global 模型目录探测的桌面端 UA 固定用 CN 形态**（`defaultWorkBuddyUAFor(nil)`），与该族真机实测返回最大目录的形态一致。
-- **文档与注释版本号清理**：README 出站指纹段、headers/desktop/client 注释与归属测试同步到 CN 5.13.2 / GL 5.13.4 / CLI 2.185.0。
-
-## v1.30.2
-
-### 修复
-
-- **面板配置页补上「按 token 年龄续期」输入框**（`schedule.keepalive_aged_hours`，0 = 关闭）：此前只加了后端配置项，面板表单没有对应输入框、无法在页面设置。现在位于「配置 → 排程 → Token 保活」区块，紧邻「保活临期窗口」，保存后热生效。
-- **11153 对话必须以 user 结尾**：工具结果后直接跟 user 时在两者之间补一条空 assistant 同号重试一次（不罚号、不占轮转槽位），并记住该模型后续直接带修好形态发出。
-- **服务端断流收尾改补 error 帧**：流在无 `finish_reason`、无 `[DONE]` 时结束，改为补 `upstream_stream_interrupted` error 帧，不再伪装成 `finish_reason=length`；`FrameKind` 对自补帧不罚号。
-- **工具调用配对**：首条 tool 结果之前的 system/developer 插入消息会后移到结果之后（避免 assistant → system → tool 被判 11148）；首片只有 id/arguments 而没有 name 时，后到的 name 不再被当重复分片删掉。
-- **messages[].content 归一**：内容为 `null`、缺字段或空数组 `[]` 时统一补为空串，避免服务端 400。
-- **模型目录**：CN 目录探测首号失败顺延下一个号（最多 3 个）；拉取失败时沿用上次成功快照，不再整段消失（`/v1/models` 与面板模型页同口径）。
-- **刷新凭证防误判与防重放**：12153 按文案二分——`invalid_grant` / `revoked` 才算会话失效；其余 12153 归「不确定」，按 1→2→4…封顶 30 分钟退避，连续 6 次才升级为失效。已被服务端拒绝的 refresh token 记下来不再重放；刷新前先读盘，磁盘有新凭证就直接采纳；成功结果按旧 RT 复用 60 秒。
+- **对话请求兼容**：11153（工具结果后直接跟 user）补空 assistant 同号重试一次，不罚号、不占轮转槽位；工具结果前插入的 system/developer 后移，避免 assistant → system → tool 被判 11148；流式工具调用首片无 name 时，后到的 name 保留不再被当重复分片删掉；`messages[].content` 为 `null`、缺字段或空数组 `[]` 时统一补为空串。
+- **流式收尾**：上游未给 `finish_reason` 也未发 `[DONE]` 就结束时，改补 `upstream_stream_interrupted` error 帧，不再伪装成 `finish_reason=length`；该校验帧不对账号计罚。
+- **模型目录**：CN 目录首号失败顺延下一个号（最多 3 个）；拉取失败沿用上次成功快照，`/v1/models` 与面板模型页同口径。
+- **刷新凭证护栏**：12153 按文案二分——`invalid_grant` / `revoked` 才算会话失效，其余归「不确定」按 1→2→4…封顶 30 分钟退避、连续 6 次才升级；已被服务端拒绝的 refresh token 记住不再重放；刷新前先读盘采纳新凭证；成功结果按旧 RT 复用 60 秒。
 - **面板安全**：非 GET/HEAD 的跨站写请求回 403（有 `Sec-Fetch-Site` 时以它为准，反代改写 Host 不误拦同源）；面板 API 统一 `Cache-Control: no-store`。
-- **出站指纹跟版**：CN 5.13.2 / GL 5.13.4、内置 CLI 2.185.0；补 `X-Agent-Core` / `X-Feature-Module`、`baggage` 扩为 8 成员、RPC 全链路带 `X-Device-Token`。
-- **chat body 客户端形态字段**：缺省补 `cache_retention` / `reasoning_summary` / `extra_vars`（已有不覆盖）。
+- **出站指纹**：跟版 CN 5.13.2 / GL 5.13.4（CLI 2.185.0）；chat UA 两版统一 `WorkBuddy/<ver> WorkBuddy/<ver> CLI/2.185.0`（品牌 slug 只保留在 RPC 族）；补 `X-Agent-Core` / `X-Feature-Module`、`baggage` 扩为 8 成员、RPC 全链路带 `X-Device-Token`；global 模型目录探测的桌面端 UA 固定为 CN 形态。
+- **chat 请求体**：缺省补 `cache_retention` / `reasoning_summary` / `extra_vars`（已有不覆盖）。
 - **缓存重算告警归因**：`cache miss` 日志带账号、会话哈希、原因（ttl / switch / same / nohist / nosess）、间隔与上次账号；服务端错误 body 日志放宽到 1KB。
+- **面板配置与文案**：「配置 → 排程 → Token 保活」新增「按 token 年龄续期（小时，0 = 关闭）」输入框，保存热生效；「出站 User-Agent」占位文案同步为 `CN 5.13.2 · global 5.13.4，CLI 2.185.0`；README 与注释中的版本号清理。
 
 ### 新增
 
