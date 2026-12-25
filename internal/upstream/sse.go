@@ -30,6 +30,19 @@ func IsEmptyStreamError(err error) bool { return errors.Is(err, errEmptyStream) 
 // 而 "stop" 等于把断流伪装成正常收尾——Agent 侧表现就是「说到一半停了、也不报错」。
 const TruncationFinishReason = "length"
 
+// StreamInterruptedPayload 流式路径补的 error 帧：上游流在正常收尾前断开。
+// 用 error 帧而不是 finish_reason=length —— 后者在 OpenAI 协议里是「模型撞了输出上限」
+// 的语义，Agent 客户端收到便当这一轮正常结束、不再重试；断流是网络故障，要让客户端的
+// 重试/退避介入。非流式聚合（Aggregate）整条响应已落盘，仍用 length 标截断。
+const StreamInterruptedPayload = `{"error":{"message":"Upstream SSE stream failed: connection closed before completion","type":"upstream_error","code":"upstream_stream_interrupted"}}`
+
+// errStreamInterrupted 流式断流补写 error 帧后的哨兵，供 handler 记为 stream_error
+// 观测（HTTP 头已发出只能 200，但日志/状态不应记成成功）。
+var errStreamInterrupted = errors.New("upstream stream interrupted before terminal frame")
+
+// IsStreamInterruptedError 报告错误是否为「上游断流（已补 error 帧）」。
+func IsStreamInterruptedError(err error) bool { return errors.Is(err, errStreamInterrupted) }
+
 // errOrphanMarkupStream 上游只吐出无配对开始标签的孤立 DSML 闭合标记，剥离后整条流
 // 既无可见正文也无任何 tool_calls：流尾补写 error 帧并返回本哨兵，供 handler 记为
 // stream_error 观测，避免客户端静默以空回复完成回合。
@@ -560,6 +573,9 @@ func StreamHint(w http.ResponseWriter, r io.Reader, hintFn func(string) string, 
 	// 与 upstreamDone（上游是否发过 data: [DONE]）合起来判「这段流是不是被截断」：
 	// 两者都没有 = 上游连接说到一半断了，既没正常收尾也没给终态。
 	finishSeen := false
+	// errorSent 是否已向客户端写出过 error 帧（上游错误帧或网关自补的断流/解析帧）：
+	// 它同样是终态，流尾不再补截断帧（否则两个终态，后一个会洗掉前一个）。
+	errorSent := false
 	sawToolCall := false
 	toolFinishSent := false
 	var deferredTail []map[string]any
@@ -781,6 +797,7 @@ func StreamHint(w http.ResponseWriter, r io.Reader, hintFn func(string) string, 
 			if werr := writeRaw(payload); werr != nil {
 				return 0, werr
 			}
+			errorSent = true
 			return 1, nil
 		}
 		for _, ch := range repairFrame(obj) {
@@ -868,23 +885,26 @@ readLoop:
 			}
 		}
 	}
-	// 截断兜底：上游既没给 finish_reason，也没发 data: [DONE] 就 EOF —— 这是上游连接
-	// 说到一半断了，不是正常收尾。此前这种流只会补一个 [DONE]：客户端看到「内容 + 正常
-	// 结束」但 finish_reason 为空，Agent 侧的表现就是「说到一半停了、也不报错」，只能
-	// 人工接着催。这里补一帧截断终态（finish_reason=length），由客户端自己决定续写/重试
-	// ——网关不再把断流伪装成成功。
+	// 截断兜底：上游既没给 finish_reason，也没 data: [DONE] 就 EOF —— 这是上游连接
+	// 说到一半断了，不是正常收尾。补一条 error 帧（StreamInterruptedPayload）：
+	// 客户端据此走请求失败的重试/退避，而不是把残句当答案；补 length 会让客户端
+	// 误判成「输出额度用尽」直接收尾。responses / messages 适配器把它折成各自的
+	// 失败事件（response.failed / event: error）。
 	//
-	// 只在本层一个终态都没发过时补：补两帧会让后一个洗掉前一个（最典型是标记修复刚补
-	// 的 tool_calls 被覆盖）。放在标记修复收尾之后，等 toolFinishSent 落定再判。
-	if !upstreamDone && !finishSeen && !toolFinishSent && validFrames > 0 {
+	// 只在本层一个终态都没发过时补（finishSeen / toolFinishSent / errorSent 都为假）：
+	// 补两帧会让后一个洗掉前一个。放在标记修复收尾之后，等 toolFinishSent 落定再判。
+	interrupted := false
+	if !upstreamDone && !finishSeen && !toolFinishSent && !errorSent && validFrames > 0 {
 		// 客户端自己断开时上游只是被动跟随断连，这条不是上游故障——记 WARN 会把真正的
 		// 上游断流盖掉（错误按类别聚合，噪音会挤掉信噪比）。归因交给 handler 的 499 观测。
 		if o.clientGone == nil || !o.clientGone() {
-			log.Printf("WARN: [server] stream 上游未给终态就结束（无 finish_reason、无 data: [DONE]，%d 个有效帧）→ 按截断收尾", validFrames)
+			log.Printf("WARN: [server] stream 上游未给终态就结束（无 finish_reason、无 data: [DONE]，%d 个有效帧）→ 补 error 帧", validFrames)
 		}
-		if werr := writeChunk(finishOnlyFrame(map[string]any{}, TruncationFinishReason), ""); werr != nil {
+		if werr := writeRaw(StreamInterruptedPayload); werr != nil {
 			return werr
 		}
+		errorSent = true
+		interrupted = true
 	}
 	// 残缺孤立闭合标记流 / 空流：先写一帧 error（绕过 normalizeFrame 原样保留 error 字段），
 	// 再补 [DONE] 保证客户端能正常收尾，并返回非 nil error 供调用方记录。
@@ -902,6 +922,9 @@ readLoop:
 	}
 	if orphanOnly {
 		return errOrphanMarkupStream
+	}
+	if interrupted {
+		return errStreamInterrupted
 	}
 	if validFrames == 0 {
 		return errEmptyStream

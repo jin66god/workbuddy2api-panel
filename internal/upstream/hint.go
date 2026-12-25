@@ -190,6 +190,11 @@ var frameRequestCodes = []struct {
 // （IsModelRateLimit 对帧 JSON 直接命中）优先；其次按帧内 error.code 查请求级码表；
 // 最后取帧内 error.message 走 Classify（请求级 400 口径）。判不出 → ErrNone。
 func FrameKind(payload string) ErrKind {
+	// 网关自己补的断流帧（StreamInterruptedPayload）：不是上游错误，不参与账号处罚，
+	// 也不能被 message 关键字误判成某类上游错误。
+	if payload == StreamInterruptedPayload {
+		return ErrNone
+	}
 	if IsModelRateLimit(payload) {
 		return ErrSoftRate
 	}

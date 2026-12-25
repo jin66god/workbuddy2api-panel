@@ -25,20 +25,21 @@ func finishReasonCount(body, want string) int {
 	return n
 }
 
-// 上游断流（无 finish_reason、无 [DONE]）→ 必须补且只补一帧截断终态。
+// 上游断流（无 finish_reason、无 [DONE]）→ 必须补且只补一帧 error 帧（不再补 length）。
 func TestStreamInterruptedEmitsTruncationTerminal(t *testing.T) {
 	raw := ": keepalive\n\n" +
 		`data: {"id":"c1","choices":[{"index":0,"delta":{"content":"半句"}}]}` + "\n\n"
 	rec := httptest.NewRecorder()
-	if err := StreamHint(rec, strings.NewReader(raw), nil); err != nil {
-		t.Fatalf("StreamHint: %v", err)
+	err := StreamHint(rec, strings.NewReader(raw), nil)
+	if !IsStreamInterruptedError(err) {
+		t.Fatalf("StreamHint: want interrupted sentinel, got %v", err)
 	}
 	body := rec.Body.String()
-	if got := finishReasonCount(body, TruncationFinishReason); got != 1 {
-		t.Fatalf("断流应恰好补 1 帧 finish_reason=%s，实际 %d 帧，body=%s", TruncationFinishReason, got, body)
+	if !strings.Contains(body, StreamInterruptedPayload) {
+		t.Fatalf("断流应补 error 帧（upstream_stream_interrupted），body=%s", body)
 	}
-	if TruncationFinishReason != "length" {
-		t.Fatalf("截断终态必须是 length（stop 等于把断流伪装成正常收尾），实际 %q", TruncationFinishReason)
+	if got := finishReasonCount(body, TruncationFinishReason); got != 0 {
+		t.Fatalf("断流不得再补 finish_reason=%s，实际 %d 帧，body=%s", TruncationFinishReason, got, body)
 	}
 	if !strings.HasSuffix(strings.TrimSpace(body), "data: [DONE]") {
 		t.Fatalf("[DONE] 必须是最后一帧，body=%s", body)
@@ -84,14 +85,14 @@ func TestStreamTruncationSilentWhenClientGone(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	err := StreamHint(rec, strings.NewReader(raw), nil, WithClientGoneFn(func() bool { return true }))
-	if err != nil {
-		t.Fatalf("StreamHint: %v", err)
+	if !IsStreamInterruptedError(err) {
+		t.Fatalf("StreamHint: want interrupted sentinel, got %v", err)
 	}
 	if strings.Contains(buf.String(), "上游未给终态") {
 		t.Fatalf("客户端已断开却仍记上游断流 WARN：%s", buf.String())
 	}
-	if got := finishReasonCount(rec.Body.String(), TruncationFinishReason); got != 1 {
-		t.Fatalf("静默只针对日志，终态仍必须补，实际 %d 帧", got)
+	if !strings.Contains(rec.Body.String(), StreamInterruptedPayload) {
+		t.Fatalf("静默只针对日志，error 帧仍必须补，body=%s", rec.Body.String())
 	}
 }
 
@@ -104,8 +105,8 @@ func TestStreamTruncationWarnsWhenClientWaiting(t *testing.T) {
 	defer log.SetOutput(old)
 
 	rec := httptest.NewRecorder()
-	if err := StreamHint(rec, strings.NewReader(raw), nil, WithClientGoneFn(func() bool { return false })); err != nil {
-		t.Fatalf("StreamHint: %v", err)
+	if err := StreamHint(rec, strings.NewReader(raw), nil, WithClientGoneFn(func() bool { return false })); !IsStreamInterruptedError(err) {
+		t.Fatalf("StreamHint: want interrupted sentinel, got %v", err)
 	}
 	if !strings.Contains(buf.String(), "上游未给终态") {
 		t.Fatalf("客户端仍在等时必须记 WARN，log=%s", buf.String())

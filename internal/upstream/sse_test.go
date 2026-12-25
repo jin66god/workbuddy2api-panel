@@ -561,15 +561,19 @@ func TestStreamNoIdFallsBackToSentinel(t *testing.T) {
 }
 
 func TestStreamDoneFallback(t *testing.T) {
-	// 上游流在无 [DONE] 时 EOF，Stream 必须兜底写一个 [DONE]
+	// 上游流在无 finish_reason、无 [DONE] 时 EOF = 断流：补 error 帧 + [DONE]，
+	// 并返回断流哨兵（不是成功）。
 	rec := httptest.NewRecorder()
 	err := Stream(rec, strings.NewReader("data: {\"id\":\"x1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n"))
-	if err != nil {
-		t.Fatal(err)
+	if !IsStreamInterruptedError(err) {
+		t.Fatalf("want interrupted sentinel, got %v", err)
 	}
 	body := rec.Body.String()
 	if !strings.HasSuffix(strings.TrimRight(body, "\n"), "data: [DONE]") {
 		t.Errorf("missing [DONE] fallback: %q", body)
+	}
+	if !strings.Contains(body, `"upstream_stream_interrupted"`) {
+		t.Errorf("missing interrupted error frame: %q", body)
 	}
 
 	// 已有 [DONE] 时只写一次，不重复
@@ -757,7 +761,7 @@ func TestStreamNormalPassthroughRegression(t *testing.T) {
 		raw  string
 	}{
 		{"带 DONE 的正常流", sseFixture},
-		{"漏发 DONE 自动补", "data: {\"id\":\"x1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n"},
+		{"漏发 DONE 自动补", "data: {\"id\":\"x1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
