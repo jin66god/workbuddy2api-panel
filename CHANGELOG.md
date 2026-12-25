@@ -3,15 +3,15 @@
 ### 修复
 
 - **11153 对话必须以 user 结尾**：工具结果后直接跟 user 时在两者之间补一条空 assistant 同号重试一次（不罚号、不占轮转槽位），并记住该模型后续直接带修好形态发出。
-- **上游断流收尾改补 error 帧**：流在无 `finish_reason`、无 `[DONE]` 时结束，改为补 `upstream_stream_interrupted` error 帧，不再伪装成 `finish_reason=length`；`FrameKind` 对自补帧不罚号。
+- **服务端断流收尾改补 error 帧**：流在无 `finish_reason`、无 `[DONE]` 时结束，改为补 `upstream_stream_interrupted` error 帧，不再伪装成 `finish_reason=length`；`FrameKind` 对自补帧不罚号。
 - **工具调用配对**：首条 tool 结果之前的 system/developer 插入消息会后移到结果之后（避免 assistant → system → tool 被判 11148）；首片只有 id/arguments 而没有 name 时，后到的 name 不再被当重复分片删掉。
-- **messages[].content 归一**：内容为 `null`、缺字段或空数组 `[]` 时统一补为空串，避免上游 400。
+- **messages[].content 归一**：内容为 `null`、缺字段或空数组 `[]` 时统一补为空串，避免服务端 400。
 - **模型目录**：CN 目录探测首号失败顺延下一个号（最多 3 个）；拉取失败时沿用上次成功快照，不再整段消失（`/v1/models` 与面板模型页同口径）。
-- **刷新凭证防误判与防重放**：12153 按文案二分——`invalid_grant` / `revoked` 才算会话失效；其余 12153 归「不确定」，按 1→2→4…封顶 30 分钟退避，连续 6 次才升级为失效。已被上游拒绝的 refresh token 记下来不再重放；刷新前先读盘，磁盘有新凭证就直接采纳；成功结果按旧 RT 复用 60 秒。
+- **刷新凭证防误判与防重放**：12153 按文案二分——`invalid_grant` / `revoked` 才算会话失效；其余 12153 归「不确定」，按 1→2→4…封顶 30 分钟退避，连续 6 次才升级为失效。已被服务端拒绝的 refresh token 记下来不再重放；刷新前先读盘，磁盘有新凭证就直接采纳；成功结果按旧 RT 复用 60 秒。
 - **面板安全**：非 GET/HEAD 的跨站写请求回 403（有 `Sec-Fetch-Site` 时以它为准，反代改写 Host 不误拦同源）；面板 API 统一 `Cache-Control: no-store`。
 - **出站指纹跟版**：CN 5.13.2 / GL 5.13.4、内置 CLI 2.185.0；补 `X-Agent-Core` / `X-Feature-Module`、`baggage` 扩为 8 成员、RPC 全链路带 `X-Device-Token`。
 - **chat body 客户端形态字段**：缺省补 `cache_retention` / `reasoning_summary` / `extra_vars`（已有不覆盖）。
-- **缓存重算告警归因**：`cache miss` 日志带账号、会话哈希、原因（ttl / switch / same / nohist / nosess）、间隔与上次账号；上游错误 body 日志放宽到 1KB。
+- **缓存重算告警归因**：`cache miss` 日志带账号、会话哈希、原因（ttl / switch / same / nohist / nosess）、间隔与上次账号；服务端错误 body 日志放宽到 1KB。
 
 ### 新增
 
