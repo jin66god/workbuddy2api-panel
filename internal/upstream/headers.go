@@ -445,6 +445,20 @@ type ChatMeta struct {
 	HeaderBudget time.Duration
 }
 
+// ForAccount 返回按账号隔离后的会话头族元数据副本（换号不沿用旧账号的会话 ID）：
+//   - ConversationID / ConversationRequestID / TraceID 都按 (uid, 原值) 重新派生：
+//     同账号内多轮、重试、降级保持稳定值，换到别的账号则是该号自己的独立 ID；
+//   - ConvSource / AgentType / HeaderBudget 原样保留。
+//
+// 客户端给了 conversation_id 的请求不能原样发给所有账号：同一会话 id 短时间内出现在
+// 两个 X-User-Id 下就是号池轮换特征。uid 或原值为空时原样返回（不伪造）。
+func (m ChatMeta) ForAccount(uid string) ChatMeta {
+	m.ConversationID = scopedConversationID(uid, m.ConversationID)
+	m.ConversationRequestID = scopedTurnID(uid, m.ConversationRequestID)
+	m.TraceID = scopedTraceID(uid, m.TraceID)
+	return m
+}
+
 // ChatHeaders 在 common 之上加 chat 专属头族。
 // 缺省字段用 X-No-* 约定（仅 Authorization / User-Id 两条，与真机一致）。
 // clientIP 为本次请求的客户端 IP（按参数传递，不读共享字段——避免并发串扰）；

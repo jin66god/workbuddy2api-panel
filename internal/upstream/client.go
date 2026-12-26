@@ -1112,6 +1112,14 @@ type Client struct {
 	// 401，只能人工重登）。单飞在这里是保号手段，不只是省流量。
 	refreshMu       sync.Mutex
 	refreshInFlight map[string]*refreshFlight
+
+	// refresh401Mu/refresh401Fresh/refresh401Reject 401 按需刷新防抖（见 refresh_guard.go）：
+	//   - fresh ：刚由一次刷新签发的令牌组（未确认，窗口内收到 401 不再触发按需刷新）；
+	//   - reject：刷新后重发仍返回非 12153 的 401 的令牌组（窗口内不再触发按需刷新）。
+	// 按令牌值比对：换新令牌（重登/再次刷新）后旧记录自动失效，无需显式清理。
+	refresh401Mu     sync.Mutex
+	refresh401Fresh  map[string]refresh401Stamp
+	refresh401Reject map[string]refresh401Stamp
 }
 
 // CreditObserver 余额查询观察者：每次**真实查到**余额后回调（uid + 余额绝对值）。
@@ -1659,6 +1667,8 @@ func (c *Client) refreshTokenOnce(a *auth.Auth) error {
 	}
 	rtGuardOnSuccess(a, rtSnapshot)
 	rtRenewedStore(a, rtSnapshot, a.UID, atNew, rtNew, expNew, domNew)
+	// 记下「刚刷新签发的令牌组」：按需刷新遇到它仍返回 401 时不再继续刷新（见 refresh_guard.go）。
+	c.markRefreshIssued(a)
 	return nil
 }
 

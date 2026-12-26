@@ -948,6 +948,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// forcedRefresh 记录本请求内已因 401 token rejected 强制刷新过的账号：
 	// 每账号最多一次，刷新成功重排重试，避免「401 → refresh → 仍 401」死循环。
 	forcedRefresh := map[string]bool{}
+	// staleRetried 记录本请求内已因「令牌已被别的请求刷新」而用新令牌原位重发过的账号：
+	// 每账号最多一次（重发仍 401 就走刷新后仍 401 的软冷却分支，不再刷新）。
+	staleRetried := map[string]bool{}
 	var lastErr error
 	// modelBlock 记录本次是否因「模型级冷却」而选不到号（下方 acct==nil 分支填充）。
 	// 默认零值 Blocked=false = 按既有的"没有可用账号"口径报错。
@@ -1393,7 +1396,11 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 		// 客户端 IP 按请求传递（PassthroughIP 开启时注入；消除共享字段竞态）。
 		attemptStarted := time.Now()
-		rc, status, respBody, terr := h.cfg.Upstream.ChatStreamContext(r.Context(), acct, upstream.ReplyAfterToolsIfKnown(bareModel, body), clientIP, chatMeta)
+		// 本次尝试使用的 access token：401 回来时用它判断这次失败是不是「旧令牌」
+		// （并发请求已把令牌刷新过时，不能拿新令牌再去刷新）。
+		usedAT := acct.AccessTokenValue()
+		// 会话头族按当前尝试账号隔离：换号不复用旧账号的 X-Conversation-ID 等会话 ID。
+		rc, status, respBody, terr := h.cfg.Upstream.ChatStreamContext(r.Context(), acct, upstream.ReplyAfterToolsIfKnown(bareModel, body), clientIP, chatMeta.ForAccount(acct.UID))
 		// 分类信封一次成型：upstream 已在错误路径返回 *upstream.Error（Kind +
 		// Retry-After 头解析）。传输层错误（非 *Error）走抖动换号分支；防御分支
 		// （terr 为 nil 但 status>=400，如 ErrNone 兜底）回落本地 Classify，双保险。
@@ -1738,7 +1745,20 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			// 每账号每请求强制刷新一次：成功 → 重排本号（不消耗换号名额）；
 			// 失败 → 会话链已失效，按连续计数软着陆（阈值 3 次），达阈禁用。
 			if kind == upstream.ErrTokenRejected {
-				if !forcedRefresh[acct.UID] {
+				// 并发空窗：这次 401 用的是旧令牌（账号令牌已被别的请求刷新）→ 不刷新，
+				// 直接用新令牌原位重发一次；否则会拿刚签发的一次性 refreshToken 再轮换一遍。
+				if curAT := acct.AccessTokenValue(); usedAT != "" && curAT != "" && curAT != usedAT && !staleRetried[acct.UID] {
+					staleRetried[acct.UID] = true
+					log.Printf("INFO: [server] 401 token rejected acct=%s model=%s: 令牌已被并发刷新，用新令牌原位重发（不刷新）",
+						logfmt.Label(acct.UID, acct.Nickname), bareModel)
+					fail(acct.UID)
+					delete(tried, acct.UID)
+					i--
+					continue
+				}
+				// 刚刷新签发的令牌仍被 401 / 已在「刷新后仍 401」防抖窗口内 → 不再按需刷新：
+				// 每次请求都刷新会把一次性 refreshToken 连续轮换掉，上游据此作废整条会话。
+				if !forcedRefresh[acct.UID] && !h.cfg.Upstream.RefreshJustIssued(acct) && !h.cfg.Upstream.RefreshAfter401Cooling(acct) {
 					forcedRefresh[acct.UID] = true
 					if rerr := h.cfg.Upstream.RefreshToken(acct); rerr == nil {
 						if serr := acct.SaveAtomicRetry(); serr != nil {
@@ -1782,12 +1802,12 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 						continue
 					}
 				}
-				// 已刷新过仍 401：refresh 刚刚成功（否则上面已按判词/软冷却处置），
-				// 说明 token 本身可用而 chat 端点仍被拒（端点级/降级形态）。这种情形
-				// 不能计 session dead——否则「chat 恒 401 但 refresh 恒成功」的号会被
-				// 3 次请求打掉，而它其实还能服务其它端点。只软冷却让轮转绕开它。
+				// 走到这里：刷新签发的令牌重发仍 401，或已在「刷新后仍 401」防抖窗口内。
+				// 记 60 秒防抖——同一组令牌不再触发按需刷新（避免每次请求都轮换一次性
+				// refreshToken）；不计 session dead，只软冷却让轮转绕开它。
+				h.cfg.Upstream.NoteRefreshAfter401Rejected(acct, usedAT)
 				h.cfg.Pool.CooldownSoftRate(acct.UID, jitterDur(wafCooldownBase), time.Time{}, "gateway 401 (after successful refresh)")
-				log.Printf("INFO: [server] 账号 %s 刷新后仍网关 401 → 不计 session dead，软冷却",
+				log.Printf("INFO: [server] 账号 %s 刷新后仍网关 401 → 不计 session dead，软冷却（同一组令牌 60s 内不再刷新）",
 					logfmt.Label(acct.UID, acct.Nickname))
 				lastErr = &upstream.Error{Kind: kind, Status: status, Msg: string(respBody), RetryAfter: uerr.RetryAfter}
 				fail(acct.UID)

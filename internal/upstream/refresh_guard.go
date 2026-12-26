@@ -9,11 +9,13 @@ package upstream
 
 import (
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/linguo2625469/workbuddy2api-panel/internal/auth"
+	"github.com/linguo2625469/workbuddy2api-panel/internal/logfmt"
 )
 
 const (
@@ -207,4 +209,112 @@ func ResetRefreshGuard() {
 	refreshGuard.unsure = map[string]*rtUnsureEntry{}
 	refreshGuard.renewed = map[string]rtRenewedEntry{}
 	refreshGuard.mu.Unlock()
+}
+
+// ---- 401 按需刷新防抖：刷新签发的令牌仍被 401 时不再反复刷新 ----
+//
+// 刷新接口持续成功、但新 access token 重发仍被网关（非 12153 的）401 拒绝时，如果每个
+// 入站请求都照常按需刷新，就会每次请求都把一次性 refresh token 再轮换一遍——上游据此
+// 把整条会话作废（12153 revoked）。两道窗口都按 (accessToken, refreshToken) 比对：
+//   - fresh ：刷新刚签发的令牌组，视为「未确认」，窗口内收到 401 不再触发按需刷新；
+//   - reject：已确认「刷新后重发仍 401」的令牌组，窗口内不再触发按需刷新。
+//
+// 换入新令牌（重新登录/导入/再次刷新）后旧记录自然失效（令牌值不再相等）。
+const (
+	refresh401FreshWindow  = 60 * time.Second
+	refresh401RejectWindow = 60 * time.Second
+)
+
+type refresh401Stamp struct {
+	at    string
+	rt    string
+	until time.Time
+}
+
+// refresh401Key 账号桶键：UID 优先，无 UID 的临时 auth 退回对象指针（与 RefreshToken 单飞同口径）。
+func refresh401Key(a *auth.Auth) string {
+	if a == nil {
+		return ""
+	}
+	if a.UID != "" {
+		return a.UID
+	}
+	return fmt.Sprintf("%p", a)
+}
+
+func (c *Client) refresh401Hit(m map[string]refresh401Stamp, a *auth.Auth) bool {
+	if c == nil || a == nil {
+		return false
+	}
+	at, rt := a.AccessTokenValue(), a.RefreshTokenValue()
+	if at == "" || rt == "" {
+		return false
+	}
+	c.refresh401Mu.Lock()
+	e, ok := m[refresh401Key(a)]
+	c.refresh401Mu.Unlock()
+	return ok && e.at == at && e.rt == rt && time.Now().Before(e.until)
+}
+
+// markRefreshIssued 在刷新成功写回后记录「本次刷新的令牌组」（未确认窗口）。
+func (c *Client) markRefreshIssued(a *auth.Auth) {
+	if c == nil || a == nil {
+		return
+	}
+	at, rt := a.AccessTokenValue(), a.RefreshTokenValue()
+	if at == "" || rt == "" {
+		return
+	}
+	c.refresh401Mu.Lock()
+	if c.refresh401Fresh == nil {
+		c.refresh401Fresh = map[string]refresh401Stamp{}
+	}
+	c.refresh401Fresh[refresh401Key(a)] = refresh401Stamp{at: at, rt: rt, until: time.Now().Add(refresh401FreshWindow)}
+	c.refresh401Mu.Unlock()
+}
+
+// RefreshJustIssued 判断当前令牌组是不是刚由一次刷新签发（未确认窗口内）。
+func (c *Client) RefreshJustIssued(a *auth.Auth) bool {
+	if c == nil || a == nil {
+		return false
+	}
+	return c.refresh401Hit(c.refresh401Fresh, a)
+}
+
+// RefreshAfter401Cooling 判断当前令牌组是否在「刷新后重发仍 401」的防抖窗口内。
+func (c *Client) RefreshAfter401Cooling(a *auth.Auth) bool {
+	if c == nil || a == nil {
+		return false
+	}
+	return c.refresh401Hit(c.refresh401Reject, a)
+}
+
+// NoteRefreshAfter401Rejected 记录「刷新签发的令牌重发仍返回非 12153 的 401」：
+// 同一组令牌 refresh401RejectWindow 内不再触发按需刷新。
+// rejected 是这次失败请求所用的 access token；与当前令牌不一致（已被再次换新）时不记。
+func (c *Client) NoteRefreshAfter401Rejected(a *auth.Auth, rejected string) {
+	if c == nil || a == nil {
+		return
+	}
+	at, rt := a.AccessTokenValue(), a.RefreshTokenValue()
+	if at == "" || rt == "" {
+		return
+	}
+	if rejected != "" && rejected != at {
+		return
+	}
+	key := refresh401Key(a)
+	now := time.Now()
+	c.refresh401Mu.Lock()
+	if c.refresh401Reject == nil {
+		c.refresh401Reject = map[string]refresh401Stamp{}
+	}
+	if e, ok := c.refresh401Reject[key]; ok && e.at == at && e.rt == rt && now.Before(e.until) {
+		c.refresh401Mu.Unlock()
+		return // 窗口内重复命中：不刷日志、不顺延
+	}
+	c.refresh401Reject[key] = refresh401Stamp{at: at, rt: rt, until: now.Add(refresh401RejectWindow)}
+	c.refresh401Mu.Unlock()
+	log.Printf("WARN: [upstream] 刷新后重发仍 401 acct=%s: 同一组令牌 %s 内不再触发按需刷新（避免连续轮换 refreshToken）",
+		logfmt.Label(a.UID, a.Nickname), refresh401RejectWindow)
 }

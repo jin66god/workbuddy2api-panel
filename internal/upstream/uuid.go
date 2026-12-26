@@ -5,7 +5,9 @@ package upstream
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
+	"strings"
 )
 
 // buildTimeOrderedUUID 由 (uid, conversation, purpose) 稳定派生一个 UUIDv7 形态的
@@ -40,3 +42,33 @@ func buildTimeOrderedUUID(uid, conversation, purpose string) string {
 	u[8] = (u[8] & 0x3f) | 0x80 // RFC 4122 variant
 	return fmt.Sprintf("%x-%x-%x-%x-%x", u[0:4], u[4:6], u[6:8], u[8:10], u[10:16])
 }
+
+// scopedConversationID 按 (账号, 客户端会话 id) 派生该账号专属的 X-Conversation-ID：
+// 同账号内稳定（多轮与重试同值），换到别的账号得到该号自己的 UUIDv7——绝不把上一
+// 账号的会话 id 带给新号（同一会话 id 短时间出现在两个 X-User-Id 下是明显的号池轮换特征）。
+func scopedConversationID(uid, id string) string {
+	if uid == "" || id == "" {
+		return id
+	}
+	return buildTimeOrderedUUID(uid, id, "conv")
+}
+
+// scopedTurnID 同口径派生 X-Conversation-Request-ID / X-Root-Request-ID（32 hex）。
+func scopedTurnID(uid, id string) string {
+	if uid == "" || id == "" {
+		return id
+	}
+	return stripDashes(buildTimeOrderedUUID(uid, id, "turn"))
+}
+
+// scopedTraceID 同口径派生 X-Trace-ID（32 hex）：入站透传的 trace 换号后不再是同一条。
+func scopedTraceID(uid, id string) string {
+	if uid == "" || id == "" {
+		return id
+	}
+	sum := sha256.Sum256([]byte("wb2a:scoped-trace:" + uid + "|" + id))
+	return hex.EncodeToString(sum[:16])
+}
+
+// stripDashes 去掉 UUID 连字符，得到 32 位小写 hex 形态。
+func stripDashes(id string) string { return strings.ReplaceAll(id, "-", "") }

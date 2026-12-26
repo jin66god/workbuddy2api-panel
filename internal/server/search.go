@@ -114,9 +114,9 @@ func (h *Handler) runSearch(ctx context.Context, query string, maxResults int, m
 		if tr := requestTraceFromContext(ctx); tr != nil {
 			tr.account = logfmt.Label(acct.UID, acct.Nickname)
 		}
-		// meta 在循环外构造（会话头透传 + 轮级聚合键），此处直接复用：
-		// 同一次搜索的换号重试属于同一请求，必须复用同一组会话 ID。
-		out, serr := h.cfg.Upstream.Search(ctx, acct, query, maxResults, meta)
+		// meta 在循环外构造（会话头透传 + 轮级聚合键）；每次尝试按当前账号隔离会话 ID：
+		// 同账号内重试保持原值，换号后不复用旧账号的 X-Conversation-ID。
+		out, serr := h.cfg.Upstream.Search(ctx, acct, query, maxResults, meta.ForAccount(acct.UID))
 		h.cfg.Pool.Release(acct.UID)
 		if serr == nil {
 			return out, nil
