@@ -24,8 +24,11 @@ function parseArgs(argv) {
     const a = argv[i];
     if (!a.startsWith('--')) continue;
     const eq = a.indexOf('=');
-    if (eq > 0) out[a.slice(2, eq)] = a.slice(eq + 1);
-    else out[a.slice(2)] = argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : 'true';
+    const rawKey = eq > 0 ? a.slice(2, eq) : a.slice(2);
+    // --api-key -> apiKey, --timeout-ms -> timeoutMs
+    const key = rawKey.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    if (eq > 0) out[key] = a.slice(eq + 1);
+    else out[key] = argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : 'true';
   }
   return out;
 }
@@ -99,7 +102,7 @@ async function main() {
   if (!sdkDir) throw new Error('缺少 --sdk <官方桌面端 native/turing-sdk 目录>');
   if (!args.out && !args.push) throw new Error('至少提供 --out <文件> 或 --push <面板地址> --api-key <key>');
   if (args.push && !args.apiKey) throw new Error('--push 需要同时提供 --api-key');
-  const timeoutMs = Number(args['timeout-ms'] || 15000);
+  const timeoutMs = Number(args.timeoutMs || args['timeout-ms'] || 15000);
   const token = await fetchToken({
     sdkDir,
     channel: args.channel || '109144',
