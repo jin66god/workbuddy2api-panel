@@ -378,16 +378,26 @@ func (h *Handler) capacity(w http.ResponseWriter, r *http.Request) {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request_error", "model is required")
 		return
 	}
-	realm, bareModel := resolveModel(model)
+	realm, bareModel, autoRealm := resolveModelEx(model)
+	if autoRealm {
+		realm = h.autoRealmFor(bareModel)
+	}
 	modelAvailable, poolAvailable := h.cfg.Pool.CapacityForModel(bareModel, realm)
 	if _, hidden := h.loadLive().HiddenModels[realm+":"+bareModel]; hidden {
 		modelAvailable = 0
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"model":                    model,
 		"model_available_accounts": modelAvailable,
 		"available_accounts":       poolAvailable,
-	})
+	}
+	if autoRealm {
+		cnN, _ := h.cfg.Pool.CapacityForModel(bareModel, "cn")
+		glN, _ := h.cfg.Pool.CapacityForModel(bareModel, "global")
+		resp["auto_realm"] = realm
+		resp["auto_accounts"] = map[string]int{"cn": cnN, "global": glN}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
@@ -907,7 +917,17 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// realm 前缀解析（D6）：model 名可能带 "[realm:]" 前缀。剥出 realm + bareModel，
 	// bareModel 用于选号/粘性/出站 body 重写（前缀是网关侧路由协议，上游只认裸名）。
 	// 裸名 → ("cn", 原串)，CN 现状零回归。
-	realm, bareModel := resolveModel(peek.Model)
+	// auto: 前缀：realm 由池状态现场算出（autoRealmFor），后续全按选定域走。
+	realm, bareModel, autoRealm := resolveModelEx(peek.Model)
+	if autoRealm {
+		realm = h.autoRealmFor(bareModel)
+	}
+	// routeModel：交给会话粘性/缓存亲和闭包的模型名（保持 [realm:]bare 形态，
+	// auto 已解析成选定域，粘性按该域分配/校验，不会跨域绑错号）。
+	routeModel := peek.Model
+	if autoRealm {
+		routeModel = realm + ":" + bareModel
+	}
 	// 测活（见 liveness.go）：钉死一个号只试一次，域跟着那个号走（模型名带它的域前缀），
 	// 不跨域、不看 models.hidden、不碰会话粘性。
 	pinned := livenessFrom(r.Context())
@@ -981,6 +1001,10 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 前缀缓存，换号就是几十万 token 的全量 miss）。
 	paramInvalidRetryUID := ""
 
+	// autoSwitched：auto: 请求已跨域顺延过一次（选不到号或 11102 模型不存在时切另一域）。
+	// 每请求最多一次，防止在两域间来回打转。
+	autoSwitched := false
+
 	// 会话粘性：从请求体提取会话键并解析绑定号（找不到/无效则 stickyUID 为空，走普通轮换）。
 	// ExtractKey 与粘性开关解耦（issue #35 侧）：关闭粘性时会话头族的聚合主键仍按
 	// 会话级（RequestIDForKey(sessKey)），不悄悄退化成轮级——提取本身与粘性无关。
@@ -1008,7 +1032,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		if h.cfg.Pool.StrategyForRealm(realm) != pool.WeightedRandom {
 			resolve = h.cfg.Session.LookupForModel
 		}
-		if uid, ok := resolve(bindKey, peek.Model); ok {
+		if uid, ok := resolve(bindKey, routeModel); ok {
 			stickyUID = uid
 		}
 	}
@@ -1270,6 +1294,27 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			acct = h.cfg.Pool.PickExcludingForRealm(tried, bareModel, realm)
 		}
 		if acct == nil {
+			// auto 路由顺延：当前域此刻选不到号（并发刚打冷却 / 全被禁 / 在途满）而另一域
+			// 可用 → 原地切域再选，不消耗 MaxRotate 槽位、不算失败。每请求最多一次。
+			if autoRealm && !autoSwitched {
+				other := "global"
+				if realm == "global" {
+					other = "cn"
+				}
+				if h.autoRealmAvailable(other, bareModel) {
+					autoSwitched = true
+					realm = other
+					if h.cfg.Upstream != nil {
+						modelRate = h.cfg.Upstream.ModelRate(realm, bareModel)
+						if reqHints.RequestedEffort != "" {
+							st.effortEff = h.cfg.Upstream.ResolveEffortFor(realm, bareModel, reqHints.RequestedEffort)
+						}
+					}
+					log.Printf("INFO: [server] auto route: model=%s 当前域选不到号，顺延到 %s", bareModel, realm)
+					i--
+					continue
+				}
+			}
 			st.status = http.StatusServiceUnavailable
 			// 记下"是不是模型级阻塞"。选号返回 nil 有两种完全不同的成因：
 			//   (a) 池子真的没有可用号（账号级冷却/在途占满/积分保底）；
@@ -1683,6 +1728,21 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			// 变成全池避让），末端还会给出「换另一个号重试」这种反向建议。立即透传上游
 			// 原文回 400，不发下次请求、不罚号。
 			if kind == upstream.ErrModelMissing {
+				// auto 路由：选定的域没有这个模型（目录缓存过期/缺失）→ 另一域可用就切域重试一次。
+				if autoRealm && !autoSwitched {
+					other := "global"
+					if realm == "global" {
+						other = "cn"
+					}
+					if h.autoRealmAvailable(other, bareModel) {
+						autoSwitched = true
+						realm = other
+						failKeepBinding(acct.UID)
+						log.Printf("INFO: [server] auto route: model=%s 当前域无此模型，顺延到 %s", bareModel, realm)
+						i--
+						continue
+					}
+				}
 				h.applyErrorPolicyFor(acct, acct.UID, kind, string(respBody), bareModel, uerr)
 				failKeepBinding(acct.UID)
 				msg := string(respBody)
