@@ -44,6 +44,19 @@ func ResolveConversationID(body []byte) string {
 	return strOrEmpty(obj["conversationId"])
 }
 
+// ResolvePromptCacheKey 从请求体提取客户端显式携带的 prompt_cache_key（缺省空串）。
+// 该键会按账号再派生隔离，避免换号后同一缓存键跨账号复用（被关联或命中错号前缀）。
+func ResolvePromptCacheKey(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil {
+		return ""
+	}
+	return strOrEmpty(obj["prompt_cache_key"])
+}
+
 // NewMessageID 生成消息级 ID：32 位 hex（UUID v4 去横线的长度形态），对齐官方
 // X-Request-ID / X-Conversation-Message-ID。crypto/rand 失败（理论上不可能）时回落
 // math/rand/v2 双 uint64 拼 32 hex——恒 32 hex、恒合法，可安全用作 B3 TraceId。

@@ -1415,6 +1415,21 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
               <div></div>
             </div>
             <div class="hr"></div>
+            <div class="grid2">
+              <label class="fld"><span class="lb">设备令牌文件 / 目录</span>
+                <input name="device_token_file" placeholder="/app/device-tokens（单文件或按号目录）">
+                <span class="hint">单文件，或按号目录 &lt;uid&gt;.txt（缺号严格不回退，避免串号）；保存即热生效，约 5 秒热读</span></label>
+              <div>
+                <label class="switch"><span class="lb">国际版也发 X-Device-Token</span>
+                  <input type="checkbox" name="device_token_intl"></label>
+                <div class="hint">默认关闭（只给 CN 账号发送），避免多号共用同一设备令牌被关联</div>
+              </div>
+            </div>
+            <div class="hint" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px">
+              <span id="dtStatus">设备令牌状态：加载中…</span>
+              <button type="button" id="btnDtRefresh" class="xs">刷新状态</button>
+            </div>
+            <div class="hr"></div>
             <div class="switch"><span class="lb">出站请求指纹脱敏</span>
               <input type="checkbox" name="sanitize_blacklist_fingerprints"></div>
             <div class="switch"><span class="lb">会话粘性路由</span>

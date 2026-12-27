@@ -499,6 +499,9 @@ curl -s http://localhost:7863/v1/search/messages \
 | `upstream.header_timeout_seconds` | 回落 `timeout_seconds` | 聊天首字节前（响应头）上限 |
 | `upstream.idle_timeout_seconds` | `300` | 聊天流中空闲上限（活跃续命，静默断流） |
 | `upstream.user_agent` | 空 | 出站 User-Agent 覆盖（空 = 按账号身份自动：CN `WorkBuddy/5.13.2` + CLI `2.185.0` · global `WorkBuddy/5.13.4` + CLI `2.185.0`）。官网「使用端」列按出站 UA 服务端归因 |
+| `upstream.device_token_file` | 空 | 外部 `X-Device-Token` 来源：单文件，或**按号目录**（`<dir>/<uid>.txt` → `<dir>/<uid>`；目录模式缺号严格不回退，登录阶段读 `default.txt`）。4KB 上限、仅可见 ASCII、5 秒热读；保存即热生效 |
+| `upstream.device_token_intl` | `false` | 是否给国际版账号也发送 `X-Device-Token`（默认只给 CN 账号发送，避免多号共用同一设备令牌被关联） |
+| `upstream.device_token` | 空 | 静态全局兜底（优先级最低）。实时源优先级：按号推送 API > 文件/目录 > 全局推送 API > 账号凭证 `device_token` > 本项 |
 | `cn.chat_base` | `https://www.workbuddy.cn` | 国内版对话 / 模型目录 base 覆盖（空 = 内置默认；需重启） |
 | `cn.billing_base` | `https://www.workbuddy.cn` | 国内版积分 / 成长任务 base 覆盖（空 = 内置默认；与对话域一致。退回旧口径填 `https://www.codebuddy.cn`；需重启） |
 | `global.chat_base` | 空 | 国际版对话 / 模型目录 base 覆盖（空 = 按账号 domain 选官方主机；需重启） |
@@ -584,7 +587,7 @@ Web 面板「账号池与流量治理」可分别配置策略和账号顺序，�
 
 加载顺序：JSON 文件 → `WB2A_*` 环境变量（变量非空才覆盖）：
 
-`WB2A_LISTEN` · `WB2A_API_KEY` · `WB2A_AUTH_DIR` · `WB2A_STATE_FILE` · `WB2A_DNS`(逗号分隔多个) · `WB2A_MAX_BODY_MB` · `WB2A_SOFT_RATE`(duration) · `WB2A_SOFT_RATE_MAX`(duration) · `WB2A_TIMEOUT_SECONDS` · `WB2A_HEADER_TIMEOUT_SECONDS` · `WB2A_IDLE_TIMEOUT_SECONDS` · `WB2A_USER_AGENT` · `WB2A_SANITIZE_FINGERPRINTS`(bool) · `WB2A_PROMPT_MODE` · `WB2A_PROMPT_FILE` · `WB2A_LOG_LEVEL`（`debug` / `info` / `warn` / `error`，默认 `info`；兼容裸 `LOG_LEVEL`，优先级高于后者。`debug` 打开诊断细节：声明了 tools 却零 `tool_calls`、`reasoning_effort` 被抬到下限等，这类行是合法终态，默认不打以免淹没真异常）
+`WB2A_LISTEN` · `WB2A_API_KEY` · `WB2A_AUTH_DIR` · `WB2A_STATE_FILE` · `WB2A_DNS`(逗号分隔多个) · `WB2A_MAX_BODY_MB` · `WB2A_SOFT_RATE`(duration) · `WB2A_SOFT_RATE_MAX`(duration) · `WB2A_TIMEOUT_SECONDS` · `WB2A_HEADER_TIMEOUT_SECONDS` · `WB2A_IDLE_TIMEOUT_SECONDS` · `WB2A_USER_AGENT` · `WB2A_DEVICE_TOKEN` · `WB2A_DEVICE_TOKEN_FILE` · `WB2A_DEVICE_TOKEN_INTL`(bool) · `WB2A_SANITIZE_FINGERPRINTS`(bool) · `WB2A_PROMPT_MODE` · `WB2A_PROMPT_FILE` · `WB2A_LOG_LEVEL`（`debug` / `info` / `warn` / `error`，默认 `info`；兼容裸 `LOG_LEVEL`，优先级高于后者。`debug` 打开诊断细节：声明了 tools 却零 `tool_calls`、`reasoning_effort` 被抬到下限等，这类行是合法终态，默认不打以免淹没真异常）
 
 ## 核心行为语义
 
@@ -1023,7 +1026,7 @@ http://127.0.0.1:7863/panel/
 
 **配置热生效**：保存配置后，`api_key`、`cooldown.soft_rate`、`features.sanitize_blacklist_fingerprints`、
 `models.hidden`、`logging.request_client_info`、`pool.*`（熔断/在途/权重）、`schedule.*`（时点/开关/余额刷新间隔/抖动/夜间参与上限/保活临期窗口）**立即生效，无需重启**；
-涉及进程装配期依赖的字段（`listen`、`auth_dir`、`state_file`、`upstream.*`、`upstash.*`、`session_sticky.ttl`）
+涉及进程装配期依赖的字段（`listen`、`auth_dir`、`state_file`、`upstream.*`（设备令牌三项 `device_token` / `device_token_file` / `device_token_intl` 除外，保存即热生效）、`upstash.*`、`session_sticky.ttl`）
 保存后会提示"需重启进程生效"。配置写入采用「深合并且原子替换」：只更新面板表单覆盖的键，
 用户手写的未知键与其余字段原样保留。
 
@@ -1038,6 +1041,7 @@ http://127.0.0.1:7863/panel/
 | 补偿 | `GET compensation`（逐号查补偿状态，**只读**）；`POST accounts/{uid}/compensation`（单号领）；`POST compensation_all`（全量领，返回 `summary{claimed,skipped,errored,credit}`——**先看 `errored` 再看 `claimed`**，否则会把「全部查询失败」说成「没有待领补偿」） |
 | 任务 | `GET accounts/{uid}/tasks`；`POST accounts/{uid}/tasks/accept` · `accept_all` · `claim` · `auto` · `auto_all`；`POST tasks/scan_all` · `tasks/run_queue` |
 | 添加账号 | `POST login/start` · `GET login/poll` · `GET login/regions` · `POST import/cockpit` · `POST accounts/add_apikey`（静态 API Key，见上） |
+| 设备令牌 | `GET/PUT/DELETE device_token`（全局推送/脱敏状态，`DELETE ?all=1` 清全部）· `POST device_token/refresh`（立即清文件缓存）· `GET/PUT/DELETE accounts/{uid}/device_token`（按号推送与状态）|
 | 写入 | `POST config`（校验 → 落盘 → 热应用，返回需重启字段清单）· `POST usage/save`（立即把内存用量落盘） |
 
 账号运维操作均落到池既有入口（`Revive`/`Disable`/`Remove` 等），与 `/status` 观测口径一致。
@@ -1314,6 +1318,18 @@ sudo chown -R 10001:10001 ./auths ./data ./config.json
 ### 如何让官网「使用端」列显示为 WorkBuddy？
 
 官网「使用端」列按出站请求 UA 服务端归因。配置 `upstream.user_agent: "WorkBuddy/2.x.x"`（或环境变量 `WB2A_USER_AGENT`）即可改写全部出站请求的 UA；默认保持 `CLI/2.63.2 CodeBuddy/2.63.2` 现状（指纹净化考虑，可配而非改死）。
+
+### X-Device-Token（设备令牌，外部供给）
+
+国内版桌面端在登录、刷新、对话等第一方请求携带 `X-Device-Token`（形如 `v3:...`，实测约 1.2–1.3KB）。该令牌由官方桌面端内置的闭源图灵盾 SDK 在设备本地生成，**网关不内置、不下载、不伪造**；需要外部供给器生成后交给网关，不配置则不发该头。
+
+- **供给方式**（优先级从高到低）：面板按号推送 API（内存）→ `upstream.device_token_file`（单文件或按号目录）→ 面板全局推送 API（内存）→ 账号凭证里的 `device_token` → `upstream.device_token` 静态兜底。
+- **按号目录**（推荐多号）：把 `upstream.device_token_file` 指向一个目录，按账号放 `<uid>.txt`（或 `<uid>`），登录发起阶段可放 `default.txt`。目录模式缺号**严格不回退**，避免多个账号串用同一令牌。
+- **Docker 部署**：容器自身不采集令牌；可在 Windows 上安装官方桌面端并用自带 Electron 以 Node 模式运行 `scripts/device-token/generate.cjs`（仓库脚本），每 3–4 分钟生成一枚，通过 `PUT /panel/api/device_token` 或 `PUT /panel/api/accounts/{uid}/device_token` 推给面板；或写进宿主机目录后只读挂载进容器（`-v /host/device-tokens:/app/device-tokens:ro`，配置 `device_token_file=/app/device-tokens`）。arm64 主机无法用 wine 跑 x64 SDK，请在 Windows/x86_64 侧供给。
+- **登录链路**：`auth/state`、`auth/token`、`login/account` 三步都会带解析到的 `X-Device-Token`，面板与 `login.sh` 登录会把该值写入凭证文件 `device_token` 字段；已有账号重新登录且未配置外部实时源时保留旧值。
+- **国际版**：默认不发；确需启用时设 `upstream.device_token_intl=true` 或 `WB2A_DEVICE_TOKEN_INTL=1`。
+- **令牌有效期很短**：外部供给器须定时刷新；不同账号建议使用各自独立的令牌/设备，共用一枚会被上游关联为同一设备。
+- **状态自检**：面板「配置 → 上游与高级」有状态行（来源/前缀/长度/更新时间，脱敏，不含正文），点「刷新状态」立即清文件缓存；也可 `GET /panel/api/device_token` 或 `GET /panel/api/accounts/{uid}/device_token`。
 
 ## 免责声明
 

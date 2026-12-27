@@ -417,11 +417,18 @@ func (p *Pool) Remove(uid string) *auth.Auth {
 func (p *Pool) upsertLocked(a *auth.Auth) {
 	if e, ok := p.byUID[a.UID]; ok {
 		old := e.a
+		if old == a {
+			return
+		}
 		// 只有「凭证确实换了」才算重新授权：定时 SyncToDir 会反复 upsert 同一份凭证，
 		// 无条件清标记会让「已失效」状态在下一轮扫描时被抹掉。
 		replaced := old == nil ||
 			old.RefreshTokenValue() != a.RefreshTokenValue() ||
 			old.AccessTokenValue() != a.AccessTokenValue()
+		// 旧凭证对象退役：即便它仍在某个在途请求手里，也不得再写盘/刷新覆盖新凭证。
+		if old != nil {
+			old.MarkRetired()
+		}
 		e.a = a // 保留 credits/cooling 状态
 		if replaced {
 			// 换上新凭证 = 凭证链路重新成立：清掉「已失效 / 不可续期 / 连续失效计数」。

@@ -98,6 +98,7 @@ USER_ID=$(echo "$RESULT" | python3 -c "import json,sys; print(json.load(sys.stdi
 ENT_ID=$(echo "$RESULT" | python3 -c "import json,sys; print(json.load(sys.stdin).get('enterprise_id',''))")
 NICKNAME=$(echo "$RESULT" | python3 -c "import json,sys; print(json.load(sys.stdin).get('nickname',''))")
 REALM=$(echo "$RESULT" | python3 -c "import json,sys; print(json.load(sys.stdin).get('realm',''))")
+DEVICE_TOKEN=$(echo "$RESULT" | python3 -c "import json,sys; print(json.load(sys.stdin).get('device_token',''))")
 
 if [[ -z "$USER_ID" ]]; then
     echo "无法获取 uid，请检查 token 是否有效"
@@ -173,11 +174,21 @@ WB2A_LOGIN_USER_ID="$USER_ID" \
 WB2A_LOGIN_ENT_ID="$ENT_ID" \
 WB2A_LOGIN_NICKNAME="$NICKNAME" \
 WB2A_LOGIN_REALM="$REALM" \
+WB2A_LOGIN_DEVICE_TOKEN="$DEVICE_TOKEN" \
 WB2A_LOGIN_AUTH_FILE="$AUTH_FILE" \
 WB2A_LOGIN_ACTION="$ACTION" \
 python3 - <<'PYEOF'
 import json, os
 
+auth_path = os.environ["WB2A_LOGIN_AUTH_FILE"]
+device_token = os.environ.get("WB2A_LOGIN_DEVICE_TOKEN", "").strip()
+if not device_token and os.path.exists(auth_path):
+    try:
+        with open(auth_path) as f:
+            old = json.load(f)
+        device_token = (old.get("device_token") or "").strip()
+    except Exception:
+        device_token = ""
 auth = {
     "account": {
         "uid": os.environ["WB2A_LOGIN_USER_ID"],
@@ -192,9 +203,11 @@ auth = {
         "realm": os.environ.get("WB2A_LOGIN_REALM", ""),
     },
 }
-with open(os.environ["WB2A_LOGIN_AUTH_FILE"], "w") as f:
+if device_token:
+    auth["device_token"] = device_token
+with open(auth_path, "w") as f:
     json.dump(auth, f, indent=1)
-print(f"已保存（{os.environ['WB2A_LOGIN_ACTION']}）: {os.environ['WB2A_LOGIN_AUTH_FILE']}")
+print(f"已保存（{os.environ['WB2A_LOGIN_ACTION']}）: {auth_path}")
 PYEOF
 
 # ─── 重启服务 ────────────────────────────────────────────

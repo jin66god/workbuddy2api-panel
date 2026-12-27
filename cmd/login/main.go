@@ -48,16 +48,33 @@ func loginDeviceNonce() string {
 }
 
 // loginDeviceToken 设备风控 token（X-Device-Token）；取不到不发。
+// 支持环境变量直传或文件；超 4KB / 含非法字符一律忽略（返回空，不注入）。
 func loginDeviceToken() string {
+	tok := ""
 	if v := strings.TrimSpace(os.Getenv("CODEBUDDY_LOGIN_DEVICE_TOKEN")); v != "" {
-		return v
-	}
-	if p := strings.TrimSpace(os.Getenv("CODEBUDDY_LOGIN_DEVICE_TOKEN_FILE")); p != "" {
+		tok = v
+	} else if p := strings.TrimSpace(os.Getenv("CODEBUDDY_LOGIN_DEVICE_TOKEN_FILE")); p != "" {
 		if b, err := os.ReadFile(p); err == nil {
-			return strings.TrimSpace(string(b))
+			tok = strings.TrimSpace(string(b))
 		}
 	}
-	return ""
+	if tok == "" || len(tok) > 4096 {
+		return ""
+	}
+	for i := 0; i < len(tok); i++ {
+		if tok[i] < 0x21 || tok[i] > 0x7e {
+			return ""
+		}
+	}
+	return tok
+}
+
+// withDeviceToken 给端点头表补 X-Device-Token（token 空则原样返回）。
+func withDeviceToken(h map[string]string, token string) map[string]string {
+	if token != "" {
+		h["X-Device-Token"] = token
+	}
+	return h
 }
 
 // commonHeaders 设备码端点的公共头族（真机形态，与面板登录链路同源）。
@@ -339,7 +356,7 @@ func runPoll(base, origin, realm, site, statePath string, client *http.Client, o
 		st.Origin = origin
 	}
 	_, epToken, epAcct, _ := st.Endpoints()
-	headers := headersFromMap(st.HeadersForToken())
+	headers := headersFromMap(withDeviceToken(st.HeadersForToken(), loginDeviceToken()))
 	// handlePollLogin (oauth.go:108-162)：auth/token 是权威登录状态端点。
 	//   11217（RetryFetchToken）→ 还没登完，继续轮询；
 	//   12005/11212/11216（席位满/许可证过期/试用到期）→ 终态，立刻报错。
@@ -371,11 +388,11 @@ func runPoll(base, origin, realm, site, statePath string, client *http.Client, o
 		EnterpriseID string `json:"enterpriseId"`
 		Nickname     string `json:"nickname"`
 	}
-	acctHeaders := headersFromMap(st.HeadersForAccount(tok.AccessToken))
+	acctHeaders := headersFromMap(withDeviceToken(st.HeadersForAccount(tok.AccessToken), loginDeviceToken()))
 	if acctRaw, _, errAcct := doJSON(client, http.MethodGet, epAcct+ls.State, acctHeaders, nil); errAcct == nil {
 		_ = json.Unmarshal(acctRaw, &acct)
 	}
-	oraw, _ := json.Marshal(buildLoginOutput(tok, realm, acct))
+	oraw, _ := json.Marshal(buildLoginOutput(tok, realm, acct, loginDeviceToken()))
 	fmt.Fprintln(out, string(oraw))
 	os.Remove(statePath)
 }
@@ -392,8 +409,8 @@ func buildLoginOutput(tok struct {
 	UID          string `json:"uid"`
 	EnterpriseID string `json:"enterpriseId"`
 	Nickname     string `json:"nickname"`
-}) map[string]any {
-	return map[string]any{
+}, deviceToken string) map[string]any {
+	out := map[string]any{
 		"access_token":  tok.AccessToken,
 		"refresh_token": tok.RefreshToken,
 		"expires_in":    tok.ExpiresIn,
@@ -403,6 +420,10 @@ func buildLoginOutput(tok struct {
 		"enterprise_id": acct.EnterpriseID,
 		"nickname":      acct.Nickname,
 	}
+	if deviceToken != "" {
+		out["device_token"] = deviceToken
+	}
+	return out
 }
 
 func main() {

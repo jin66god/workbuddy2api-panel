@@ -27,6 +27,7 @@ import (
 
 	"github.com/linguo2625469/workbuddy2api-panel/internal/auth"
 	"github.com/linguo2625469/workbuddy2api-panel/internal/loginsite"
+	"github.com/linguo2625469/workbuddy2api-panel/internal/upstream"
 )
 
 const (
@@ -58,6 +59,21 @@ func loginDeviceToken() string {
 		}
 	}
 	return ""
+}
+
+// loginDeviceTokenFor 登录全链路（auth/state、auth/token、login/account）使用的设备令牌：
+// 先读上面两个环境变量；未配置则复用网关的设备令牌来源（外部文件/目录、全局推送、静态配置）。
+// uid 为空时目录模式读 default.txt；重新登录已知 uid 时可命中 <uid>.txt。
+func (p *Panel) loginDeviceTokenFor(uid string) string {
+	tok := loginDeviceToken()
+	if tok == "" && p != nil && p.cfg.Upstream != nil {
+		tok = p.cfg.Upstream.LoginDeviceTokenFor(uid)
+	}
+	tok = strings.TrimSpace(tok)
+	if tok == "" || len(tok) > upstream.DeviceTokenMaxLen || !upstream.ValidDeviceToken(tok) {
+		return ""
+	}
+	return tok
 }
 
 // decorateAuthURL 补官方 version 参数（保留旧签名供测试/调用；站点相关口径请直接
@@ -127,14 +143,23 @@ func stateHeaders(site loginsite.Site, deviceToken string) map[string]string {
 	return site.HeadersForState(deviceToken)
 }
 
-// tokenHeaders GET auth/token：真机唯一不带 x-domain 的端点。
-func tokenHeaders(site loginsite.Site) map[string]string {
-	return site.HeadersForToken()
+// tokenHeaders GET auth/token：真机唯一不带 x-domain 的端点；配置了设备令牌时一并带上
+// X-Device-Token，让换票/签发那一刻的 session 就带设备证明。
+func tokenHeaders(site loginsite.Site, deviceToken string) map[string]string {
+	h := site.HeadersForToken()
+	if deviceToken != "" {
+		h["X-Device-Token"] = deviceToken
+	}
+	return h
 }
 
-// accountHeaders GET login/account：带 x-domain 与 Authorization。
-func accountHeaders(site loginsite.Site, accessToken string) map[string]string {
-	return site.HeadersForAccount(accessToken)
+// accountHeaders GET login/account：带 x-domain、Authorization 与可选 X-Device-Token。
+func accountHeaders(site loginsite.Site, accessToken, deviceToken string) map[string]string {
+	h := site.HeadersForAccount(accessToken)
+	if deviceToken != "" {
+		h["X-Device-Token"] = deviceToken
+	}
+	return h
 }
 
 // validUID 校验上游返回的 uid 是否可安全用于拼文件名。
@@ -278,7 +303,7 @@ func (p *Panel) loginStart(w http.ResponseWriter, r *http.Request) {
 	epState, _, _, _ := loginEndpointsFor(site)
 	// auth/state 是加号的第一个出站：真机带 x-domain + x-custom-channel-id +
 	// 四个 x-no-*，以及取到才发的 x-device-token。
-	data, status, err := doJSON(http.MethodPost, epState, stateHeaders(site, loginDeviceToken()), bytes.NewReader([]byte("{}")), site)
+	data, status, err := doJSON(http.MethodPost, epState, stateHeaders(site, p.loginDeviceTokenFor("")), bytes.NewReader([]byte("{}")), site)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, fmt.Sprintf("auth state (upstream %d): %v", status, err))
 		return
@@ -330,7 +355,7 @@ func (p *Panel) loginPoll(w http.ResponseWriter, r *http.Request) {
 	//   11217（RetryFetchToken）→ 还没登完，继续轮询；
 	//   12005/11212/11216（席位满/许可证过期/试用到期）→ 终态，立刻把上游 msg
 	//   抛给前端并停轮询（官方 SignLicenseError 行为），不再空转到 TTL。
-	tokRaw, _, err := doJSON(http.MethodGet, epToken+state, tokenHeaders(site), nil, site)
+	tokRaw, _, err := doJSON(http.MethodGet, epToken+state, tokenHeaders(site, p.loginDeviceTokenFor("")), nil, site)
 	if err != nil {
 		var envErr *loginEnvelopeError
 		if errors.As(err, &envErr) && loginsite.CodeFatal(envErr.Code) {
@@ -370,7 +395,7 @@ func (p *Panel) loginPoll(w http.ResponseWriter, r *http.Request) {
 	}
 	var acct loginAccountInfo
 	for attempt := 0; attempt < 6; attempt++ {
-		acctRaw, _, err := doJSON(http.MethodGet, epAcct+state, accountHeaders(site, tok.AccessToken), nil, site)
+		acctRaw, _, err := doJSON(http.MethodGet, epAcct+state, accountHeaders(site, tok.AccessToken, p.loginDeviceTokenFor("")), nil, site)
 		var cand loginAccountInfo
 		if err == nil && json.Unmarshal(acctRaw, &cand) == nil && cand.UID != "" {
 			acct = cand
@@ -406,6 +431,16 @@ func (p *Panel) loginPoll(w http.ResponseWriter, r *http.Request) {
 	if dom == "" {
 		dom = site.Domain
 	}
+	// 同一账号重新登录：沿用原凭证文件路径与（未配置外部实时源时的）设备令牌；
+	// 面板登录落盘同时写入本次解析到的 X-Device-Token。
+	oldAuth := p.cfg.Pool.AuthByUID(acct.UID)
+	deviceToken := p.loginDeviceTokenFor(acct.UID)
+	if deviceToken == "" {
+		deviceToken = p.loginDeviceTokenFor("")
+	}
+	if deviceToken == "" && oldAuth != nil {
+		deviceToken = oldAuth.DeviceToken
+	}
 	a := &auth.Auth{
 		AccessToken:  tok.AccessToken,
 		RefreshToken: tok.RefreshToken,
@@ -414,6 +449,7 @@ func (p *Panel) loginPoll(w http.ResponseWriter, r *http.Request) {
 		UID:          acct.UID,
 		EnterpriseID: acct.EnterpriseID,
 		Nickname:     acct.Nickname,
+		DeviceToken:  deviceToken,
 		FilePath:     filepath.Join(p.cfg.AuthDir, fmt.Sprintf("workbuddy-%s.json", acct.UID)),
 	}
 	// global 登录：落盘 auth.realm=global（Realm() 按此判域；不写则依赖 domain 后缀回落）。
@@ -426,11 +462,24 @@ func (p *Panel) loginPoll(w http.ResponseWriter, r *http.Request) {
 		// CN 也显式补 realm 键（幂等），让 auth 文件形态统一（与 LoadDir 存量迁移对齐）。
 		_, _ = a.BackfillRealm()
 	}
-	if err := a.SaveAtomic(); err != nil {
-		writeErr(w, http.StatusInternalServerError, "save auth: "+err.Error())
-		return
+	if oldAuth != nil {
+		// 重新登录同一账号：在池锁内核对仍是旧凭证对象后原子替换并退役旧对象，
+		// 阻止并发在途刷新/写盘回退覆盖新会话凭证。
+		if err := p.cfg.Pool.ReplaceLogin(oldAuth, a); err != nil {
+			// 原账号期间被移除或域已变：回落到普通落盘 + upsert（仍会退役旧对象）。
+			if serr := a.SaveAtomic(); serr != nil {
+				writeErr(w, http.StatusInternalServerError, "save auth: "+serr.Error())
+				return
+			}
+			p.cfg.Pool.Add(a)
+		}
+	} else {
+		if err := a.SaveAtomic(); err != nil {
+			writeErr(w, http.StatusInternalServerError, "save auth: "+err.Error())
+			return
+		}
+		p.cfg.Pool.Add(a)
 	}
-	p.cfg.Pool.Add(a)
 	p.cfg.Pool.Revive(acct.UID) // 全新登录 = 人工恢复口径：清掉旧号遗留的禁用/冷却/熔断
 
 	// 顺带签到 + 余额刷新（幂等；失败不影响登录结果，只体现在返回字段里）。

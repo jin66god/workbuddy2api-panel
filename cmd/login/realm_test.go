@@ -156,7 +156,7 @@ func TestBuildLoginOutputRealmAlwaysSet(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			tok.Domain = c.domain
-			out := buildLoginOutput(tok, c.realm, acct)
+			out := buildLoginOutput(tok, c.realm, acct, "")
 			m, ok := out["realm"].(string)
 			if !ok {
 				t.Fatalf("missing realm key in login output: %v", out)

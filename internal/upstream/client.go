@@ -1079,12 +1079,25 @@ type Client struct {
 	// 缺省 false（反代安全边界）；handler 在 chat 路径按请求把 clientIP 传入 ChatStream。
 	PassthroughIP bool
 
-	// DeviceToken 设备风控 Token（X-Device-Token 头）全局兜底来源：config upstream.device_token。
-	// 解析优先级：auth.Auth.DeviceToken > DeviceToken（config）> DeviceTokenFile（文件）。
+	// DeviceToken 设备令牌（X-Device-Token 头）静态全局兜底来源：config upstream.device_token。
+	// 解析优先级（实时源优先）：按号推送 > 外部文件/目录 > 全局推送 > auth.DeviceToken > 本项。
 	DeviceToken string
 
-	// DeviceTokenFile 设备 token 文件路径兜底（宿主落盘的桌面端 token，5 分钟读取缓存）。
+	// DeviceTokenFile 外部实时设备令牌路径（5 秒热读缓存，上限 4096 字节；支持单文件与
+	// 按号目录 <dir>/<uid>.txt）。配置变更/手动刷新时立即清缓存。
 	DeviceTokenFile string
+
+	// DeviceTokenIntl 是否给国际版（global realm）账号也发送 X-Device-Token；默认 false。
+	// 多号共用同一设备令牌会被上游关联成同一设备，国际版默认不发。
+	DeviceTokenIntl bool
+
+	// dtCfgMu 保护设备令牌配置字段，供面板保存配置热生效（与请求路径并发读写）。
+	dtCfgMu sync.RWMutex
+
+	// dtPushMu 保护通过面板 API 推送的外部实时设备令牌（仅驻留进程内存，绝不落盘）。
+	dtPushMu     sync.Mutex
+	dtPushGlobal *pushedDeviceToken
+	dtPushByUID  map[string]*pushedDeviceToken
 
 	ChatBaseCN    string
 	BillingBaseCN string
@@ -1260,7 +1273,7 @@ func (c *Client) chatBase(a *auth.Auth) string {
 
 // prepareBody 组装出站请求体（脱敏开关由 Client.SanitizeFingerprints 控制）。
 // realm 为账号 Realm()（cn/global），供 efforts 缓存分桶（跨域 effort 集合不互相污染）。
-func (c *Client) prepareBody(body []byte, realm, uid, conversationID string) []byte {
+func (c *Client) prepareBody(body []byte, realm, uid, conversationID, promptCacheKey string) []byte {
 	// CN Kimi 不接受 parameters 里的本地 $ref/$defs：先把引用内联，再走其余改写。
 	// 只对 cn + kimi* 生效，其它模型/域原字节返回（见 kimi_tools.go）。
 	body = prepareKimiTools(body, realm)
@@ -1274,7 +1287,7 @@ func (c *Client) prepareBody(body []byte, realm, uid, conversationID string) []b
 	body = PrepareBodyOptWithRounds(body, c.SanitizeFingerprints.Load(), efforts, defs, int(c.KeepRecentRounds.Load()))
 	// prompt_cache_key 注入（P0 费用优化，费用降 ~17×）：按账号隔离的稳定缓存键，
 	// 让同一客户端对同一账号的连续请求命中上游前缀缓存。
-	body = InjectPromptCacheKey(body, uid, conversationID)
+	body = InjectPromptCacheKeyWith(body, uid, conversationID, promptCacheKey)
 	// 客户端形态字段（cache_retention / reasoning_summary / extra_vars）：
 	// 放在 effort 归一与 thinking 注入之后（reasoning_summary 的判据要看最终档位）。
 	body = injectClientExtrasBody(body, c.cliVersionForRealm(realm), conversationID, uid)
@@ -1464,6 +1477,9 @@ const refreshTokenExpiresInMax = 10 * 365 * 24 * time.Hour
 //   - 12153 兜底：若磁盘 auth 文件已被其他进程（server + signin 双进程部署）刷新
 //     过，则采纳磁盘 token 重试一次——进程内单飞挡不住跨进程竞态。
 func (c *Client) RefreshToken(a *auth.Auth) error {
+	if a.IsRetired() {
+		return fmt.Errorf("refresh skipped: credential retired (uid=%s)", a.UID)
+	}
 	if rt := a.RefreshTokenValue(); rt != "" && rtRenewedReuse(a, rt) {
 		return nil
 	}
@@ -1486,8 +1502,9 @@ func (c *Client) RefreshToken(a *auth.Auth) error {
 	c.refreshMu.Unlock()
 
 	err := c.refreshTokenOnce(a)
-	if err != nil && isSessionDead(err) && adoptNewerTokensFromDisk(a) {
+	if err != nil && isSessionDead(err) && !a.IsRetired() && adoptNewerTokensFromDisk(a) {
 		// 跨进程竞态：磁盘 RT 已被别的进程 rotate 过，用新 RT 再试一次。
+		// 已退役对象不再采纳磁盘新凭证，防止把并发重新登录写盘的新会话令牌读回来消费。
 		err = c.refreshTokenOnce(a)
 	}
 
@@ -1516,7 +1533,7 @@ func isSessionDead(err error) bool {
 // （另一进程已刷新并写回），采纳磁盘 token 并返回 true，供调用方重试一次。
 // 读文件失败、解析失败、RT 一致均返回 false（不改内存状态），保持失败语义。
 func adoptNewerTokensFromDisk(a *auth.Auth) bool {
-	if a.FilePath == "" {
+	if a == nil || a.FilePath == "" || a.IsRetired() {
 		return false
 	}
 	raw, err := os.ReadFile(a.FilePath)
@@ -1527,29 +1544,14 @@ func adoptNewerTokensFromDisk(a *auth.Auth) bool {
 	if err != nil || strings.TrimSpace(disk.RefreshToken) == "" {
 		return false
 	}
-	a.Lock()
-	defer a.Unlock()
-	if disk.RefreshToken == a.RefreshToken {
-		return false
-	}
-	// 单调性守卫：内存与磁盘都有到期时间且磁盘更旧时，视为历史写盘失败的残留旧凭证，
-	// 绝不倒退回旧 RT（否则再刷新就是旧 RT 重放 → 12153）。
-	if a.ExpiresAt > 0 && disk.ExpiresAt > 0 && disk.ExpiresAt < a.ExpiresAt {
-		return false
-	}
-	a.AccessToken = disk.AccessToken
-	a.RefreshToken = disk.RefreshToken
-	if disk.ExpiresAt > 0 {
-		a.ExpiresAt = disk.ExpiresAt
-	}
-	if disk.RefreshExpiresAt > 0 {
-		a.RefreshExpiresAt = disk.RefreshExpiresAt
-	}
-	return true
+	return a.AdoptDiskTokens(disk)
 }
 
 // refreshTokenOnce 是单次刷新本体（调用方 RefreshToken 已保证同账号串行）。
 func (c *Client) refreshTokenOnce(a *auth.Auth) error {
+	if a.IsRetired() {
+		return fmt.Errorf("refresh skipped: credential retired (uid=%s)", a.UID)
+	}
 	// 第 1 段（锁内）：读快照。
 	a.Lock()
 	rtSnapshot := a.RefreshToken
@@ -1596,6 +1598,10 @@ func (c *Client) refreshTokenOnce(a *auth.Auth) error {
 	// 网络 I/O（锁外，30s 上限）。
 	data, err := c.doJSON(req)
 	if err != nil {
+		if isSessionDead(err) {
+			log.Printf("WARN: [upstream] refresh acct=%s: 上游返回 12153 会话已吊销（rt_fp=%s；若同账号在其他客户端/工具登录刷新，旧 RT 会被挤兑作废）",
+				logfmt.Label(a.UID, a.Nickname), rtFingerprint(rtSnapshot))
+		}
 		return rtGuardOnError(a, rtSnapshot, err)
 	}
 	var tok struct {
@@ -1625,6 +1631,10 @@ func (c *Client) refreshTokenOnce(a *auth.Auth) error {
 	// 旧实现只写内存、落盘交给调用方 SaveAtomicRetry()；刷新成功到写盘之间若进程退出或写盘失败，
 	// 磁盘上仍是旧 RT，下次启动重放旧 RT 就会 12153 吊销整条链。
 	a.Lock()
+	if a.RetiredLocked() {
+		a.Unlock()
+		return fmt.Errorf("refresh discarded: credential retired (uid=%s)", a.UID)
+	}
 	// 写回守卫是 AND 语义：锁外期间另一刷新已完成 → 两 token 必同时变化（实测 R-D：
 	// refresh 响应 accessToken/refreshToken 总是一起 rotate，写回也同时写两个），AND
 	// 即「并发刷新已完成」判据。
@@ -1656,7 +1666,15 @@ func (c *Client) refreshTokenOnce(a *auth.Auth) error {
 	a.Unlock()
 	a.Lock()
 	atNew, rtNew, expNew, domNew := a.AccessToken, a.RefreshToken, a.ExpiresAt, a.Domain
+	retiredNow := a.RetiredLocked()
 	a.Unlock()
+	if retiredNow {
+		return fmt.Errorf("refresh discarded: credential retired (uid=%s)", a.UID)
+	}
+	if rtNew != "" && rtNew != rtSnapshot {
+		log.Printf("INFO: [upstream] refresh acct=%s: RT 已轮换 rt_fp=%s→%s",
+			logfmt.Label(a.UID, a.Nickname), rtFingerprint(rtSnapshot), rtFingerprint(rtNew))
+	}
 	if a.FilePath != "" {
 		if serr := a.SaveAtomic(); serr != nil {
 			log.Printf(
@@ -1676,15 +1694,15 @@ func (c *Client) refreshTokenOnce(a *auth.Auth) error {
 // 仍把新 RT 写回并落盘，避免旧 RT 重放导致整条凭证链被吊销。
 func (c *Client) persistRotatedRefreshToken(a *auth.Auth, rtSnapshot, newRT string) {
 	a.Lock()
-	if a.RefreshToken != rtSnapshot {
+	if a.RetiredLocked() || a.RefreshToken != rtSnapshot {
 		a.Unlock()
 		return
 	}
 	a.RefreshToken = newRT
 	a.Unlock()
-	log.Printf("WARN: [upstream] refresh acct=%s: 响应异常但已返回新 refreshToken，已保存新 RT 防止重放吊销",
-		logfmt.Label(a.UID, a.Nickname))
-	if a.FilePath != "" {
+	log.Printf("WARN: [upstream] refresh acct=%s: 响应异常但已返回新 refreshToken，已保存新 RT 防止重放吊销 (rt_fp=%s→%s)",
+		logfmt.Label(a.UID, a.Nickname), rtFingerprint(rtSnapshot), rtFingerprint(newRT))
+	if a.FilePath != "" && !a.IsRetired() {
 		if serr := a.SaveAtomic(); serr != nil {
 			log.Printf("ERR: [upstream] refresh acct=%s: 保存轮换后 refreshToken 失败: %v",
 				logfmt.Label(a.UID, a.Nickname), serr)
@@ -1723,7 +1741,7 @@ func (c *Client) ChatStreamContext(ctx context.Context, a *auth.Auth, body []byt
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	prepared := c.prepareBody(body, a.Realm(), a.UID, meta.ConversationID)
+	prepared := c.prepareBody(body, a.Realm(), a.UID, meta.ConversationID, meta.PromptCacheKey)
 	if c.globalOn(a) {
 		prepared = ensureConsoleSystem(prepared)
 	}

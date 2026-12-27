@@ -40,6 +40,13 @@ import (
 // body 级 conversation_id（没有会话可表达，注空串只会多一个无意义字段）。
 // body 不可解析时原样返回（与 prepareBody 语义一致：坏 body 不二次错误化）。
 func InjectPromptCacheKey(body []byte, uid, conversationID string) []byte {
+	return InjectPromptCacheKeyWith(body, uid, conversationID, "")
+}
+
+// InjectPromptCacheKeyWith 同 InjectPromptCacheKey，另接受 explicit：客户端显式
+// prompt_cache_key 经按账号隔离后的值（非空时用它覆盖 body 里的原值）。空串保持
+// 「客户端已带该字段则原样保留」的既有语义。
+func InjectPromptCacheKeyWith(body []byte, uid, conversationID, explicit string) []byte {
 	if len(body) == 0 {
 		return body
 	}
@@ -57,7 +64,14 @@ func InjectPromptCacheKey(body []byte, uid, conversationID string) []byte {
 	}
 	changed := false
 	// 优先级 1：客户端已显式带 key → 绝不覆盖（但它未必带了会话字段，仍走下面的补齐）。
-	if existing, ok := obj["prompt_cache_key"].(string); !ok || existing == "" {
+	// 换号场景由调用方传入按账号派生后的 explicit，覆盖客户端原值实现跨账号隔离。
+	existing, hasExisting := obj["prompt_cache_key"].(string)
+	if explicit != "" {
+		if !hasExisting || existing != explicit {
+			obj["prompt_cache_key"] = explicit
+			changed = true
+		}
+	} else if !hasExisting || existing == "" {
 		obj["prompt_cache_key"] = buildCacheKey(uid, conv)
 		changed = true
 	}

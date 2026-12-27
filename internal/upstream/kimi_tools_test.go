@@ -77,13 +77,13 @@ func TestKimiToolsCyclicRefStops(t *testing.T) {
 // TestPrepareBodyAppliesKimiTools prepareBody 是 chat 出站唯一入口，接线必须生效。
 func TestPrepareBodyAppliesKimiTools(t *testing.T) {
 	c := &Client{}
-	out := c.prepareBody([]byte(kimiToolBody), "cn", "", "")
+	out := c.prepareBody([]byte(kimiToolBody), "cn", "", "", "")
 	if strings.Contains(string(out), "$ref") {
 		t.Fatalf("prepareBody 未展开 $ref: %s", out)
 	}
 	// 非 kimi 模型不受影响（避免把通用路径改成「所有请求都重编码 tools」）。
 	other := strings.ReplaceAll(kimiToolBody, "kimi-k3.1-pro", "glm-5.2")
-	if got := c.prepareBody([]byte(other), "cn", "", ""); !strings.Contains(string(got), "$ref") {
+	if got := c.prepareBody([]byte(other), "cn", "", "", ""); !strings.Contains(string(got), "$ref") {
 		t.Fatalf("非 kimi 模型被改写: %s", got)
 	}
 }

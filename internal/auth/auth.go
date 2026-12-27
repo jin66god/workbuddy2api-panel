@@ -46,6 +46,10 @@ type Auth struct {
 	// 手写扁平形 auth 文件可直接写 "device_token": "..."；插件 OAuth 嵌套形
 	// 顶层 device_token 也会被解析（与桌面端共用状态文件的部署方式）。
 	DeviceToken string
+
+	// retired 凭证对象已被更新的登录凭证替换：禁止再刷新/落盘/采纳磁盘新令牌，
+	// 防止并发在途的旧请求把刚重新登录的新会话倒退或消耗掉（12153 复发来源之一）。
+	retired bool
 }
 
 // Lock 供同进程内其他包（upstream.RefreshToken）在改写 Auth 字段期间加锁。
@@ -92,6 +96,29 @@ func (a *Auth) RefreshTokenValue() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.RefreshToken
+}
+
+// RetiredLocked 报告对象是否已退役（调用方必须已持有 a.Lock()）。
+func (a *Auth) RetiredLocked() bool { return a != nil && a.retired }
+
+// MarkRetired 标记该凭证对象已被新凭证替换（新登录/替换凭证时由池在锁内调用）。
+func (a *Auth) MarkRetired() {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	a.retired = true
+	a.mu.Unlock()
+}
+
+// IsRetired 报告该凭证对象是否已退役；退役对象不得再写盘、刷新或采纳磁盘令牌。
+func (a *Auth) IsRetired() bool {
+	if a == nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.retired
 }
 
 // globalEnabled 全局开关：global realm 是否路由（D5 双保险）。
@@ -474,6 +501,9 @@ func normalizeExpiresAt(v int64) int64 {
 func (a *Auth) SaveAtomic() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.retired {
+		return fmt.Errorf("save refused: credential retired (uid=%s)", a.UID)
+	}
 	if strings.TrimSpace(a.AccessToken) == "" {
 		return fmt.Errorf("save refused: empty accessToken (uid=%s)", a.UID)
 	}
@@ -530,6 +560,9 @@ func (a *Auth) SaveAtomic() error {
 // 已被消费，账号直接进入「需要重新登录」。重试把瞬时失败挡掉；仍失败由调用方
 // 打 ERR（错误汇总可见），至少不让问题静默。
 func (a *Auth) SaveAtomicRetry() error {
+	if a.IsRetired() {
+		return fmt.Errorf("save refused: credential retired (uid=%s)", a.UID)
+	}
 	var err error
 	for i, delay := range []time.Duration{0, 100 * time.Millisecond, 300 * time.Millisecond} {
 		if i > 0 {
@@ -540,6 +573,52 @@ func (a *Auth) SaveAtomicRetry() error {
 		}
 	}
 	return err
+}
+
+// ReplaceAtomic 用 next 原子覆盖 old 的凭证文件并退役 old（阻止旧对象再写盘/刷新）。
+// old == next 时等价 SaveAtomic。
+func ReplaceAtomic(old, next *Auth) error {
+	if next == nil {
+		return fmt.Errorf("nil auth")
+	}
+	if old == nil || old == next {
+		return next.SaveAtomic()
+	}
+	old.mu.Lock()
+	defer old.mu.Unlock()
+	if err := next.SaveAtomic(); err != nil {
+		return err
+	}
+	old.retired = true
+	return nil
+}
+
+// AdoptDiskTokens 若当前凭证对象尚未退役，且磁盘凭证带有不同的 refreshToken
+// （且到期时间不倒退），在锁内原子采纳磁盘令牌三元组并返回 true。
+// 已退役对象一律返回 false：阻止旧刷新遇 12153 时从磁盘读回并消耗并发重登的新会话令牌。
+func (a *Auth) AdoptDiskTokens(disk *Auth) bool {
+	if a == nil || disk == nil || strings.TrimSpace(disk.RefreshToken) == "" {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.retired || disk.RefreshToken == a.RefreshToken {
+		return false
+	}
+	// 单调性守卫：若内存与磁盘都有明确到期时间且磁盘更早，说明磁盘是此前写盘失败
+	// 遗留的旧凭证，绝不倒退回旧 RT（否则再刷新就是旧 RT 重放 → 12153）。
+	if a.ExpiresAt > 0 && disk.ExpiresAt > 0 && disk.ExpiresAt < a.ExpiresAt {
+		return false
+	}
+	a.AccessToken = disk.AccessToken
+	a.RefreshToken = disk.RefreshToken
+	if disk.ExpiresAt > 0 {
+		a.ExpiresAt = disk.ExpiresAt
+	}
+	if disk.RefreshExpiresAt > 0 {
+		a.RefreshExpiresAt = disk.RefreshExpiresAt
+	}
+	return true
 }
 
 // LoadDir 扫描并解析 dir 下 workbuddy*.json；解析失败的文件静默跳过（启动日志由调用方统计）。

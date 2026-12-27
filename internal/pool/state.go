@@ -3,6 +3,8 @@
 package pool
 
 import (
+	"errors"
+	"fmt"
 	"log"
 	"sort"
 	"strings"
@@ -21,6 +23,25 @@ func (p *Pool) Disable(uid, reason string) {
 	}
 }
 
+// ErrAccountChanged 重新登录落盘前原账号已被移除、替换或切换域。
+var ErrAccountChanged = errors.New("原账号已变更，请刷新后重新登录")
+
+// DisableAuth 仅在池中当前凭证对象仍为 a 时禁用账号：防止并发重新登录换上新凭证后，
+// 旧在途请求的失效错误误杀新会话。a 为 nil 或已不是当前凭证时返回 false。
+func (p *Pool) DisableAuth(a *auth.Auth, reason string) bool {
+	if a == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e, ok := p.byUID[a.UID]
+	if !ok || e.a != a {
+		return false
+	}
+	p.disableLocked(e, reason)
+	return true
+}
+
 // NoteSessionDead 记录一次 ErrSessionDead（12153）——**不立即禁用**。
 // 旧行为一次 12153 即 Disable，但 12153 会被临时性触发（网络抖动/上游闪断/refresh
 // 竞态），一次失败就永久杀号会误杀健康账号（P0-1 侦察：13 个 disabled 号全部 refresh
@@ -37,6 +58,25 @@ func (p *Pool) NoteSessionDead(uid string) bool {
 	if !ok {
 		return false
 	}
+	return p.noteSessionDeadLocked(e)
+}
+
+// NoteSessionDeadAuth 同 NoteSessionDead，但仅在池中当前凭证对象仍为 a 时累计并判定禁用：
+// 防止并发重新登录后的旧凭证 12153 误伤新会话。
+func (p *Pool) NoteSessionDeadAuth(a *auth.Auth) bool {
+	if a == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e, ok := p.byUID[a.UID]
+	if !ok || e.a != a {
+		return false
+	}
+	return p.noteSessionDeadLocked(e)
+}
+
+func (p *Pool) noteSessionDeadLocked(e *entry) bool {
 	e.sessionDeadFails++
 	p.dirty.Store(true) // 计数必须落盘：否则重启后清零，会误杀刚自证的账号
 	if e.sessionDeadFails < sessionDeadThreshold {
@@ -88,6 +128,26 @@ func (p *Pool) MarkAuthRejected(uid string) {
 	// 同一时刻不再算「不可续期」：两个状态互斥，避免面板同时挂两个标签。
 	e.renewDeadAt = time.Time{}
 	p.dirty.Store(true)
+}
+
+// MarkAuthRejectedAuth 同 MarkAuthRejected，但仅在当前凭证对象仍为 a 时生效。
+func (p *Pool) MarkAuthRejectedAuth(a *auth.Auth) bool {
+	if a == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e, ok := p.byUID[a.UID]
+	if !ok || e.a != a {
+		return false
+	}
+	if !e.authRejectedAt.IsZero() {
+		return true
+	}
+	e.authRejectedAt = time.Now()
+	e.renewDeadAt = time.Time{}
+	p.dirty.Store(true)
+	return true
 }
 
 // ClearAuthRejected 清「凭证被拒绝」标记（重登换新凭证、手工复活时调用）。
@@ -208,6 +268,35 @@ func (p *Pool) Revive(uid string) bool {
 	e.breakerUntil = time.Time{}
 	p.dirty.Store(true)
 	return true
+}
+
+// ReplaceLogin 在同一把锁下核对账号、落盘并替换内存凭证，同时退役旧凭证对象：
+// 阻止并发在途的旧刷新写盘覆盖新凭证、或旧请求的 12153/401 误伤新会话。
+// 原账号已被移除、替换或域改变时返回 ErrAccountChanged。
+func (p *Pool) ReplaceLogin(old, next *auth.Auth) error {
+	if old == nil || next == nil {
+		return ErrAccountChanged
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e, ok := p.byUID[next.UID]
+	if !ok || e.a != old || old.Realm() != next.Realm() {
+		return ErrAccountChanged
+	}
+	if old.FilePath != "" {
+		next.FilePath = old.FilePath
+	}
+	if err := auth.ReplaceAtomic(old, next); err != nil {
+		return fmt.Errorf("save auth: %w", err)
+	}
+	e.a = next
+	if e.sessionDeadFails != 0 || !e.authRejectedAt.IsZero() || !e.renewDeadAt.IsZero() {
+		e.sessionDeadFails = 0
+		e.authRejectedAt = time.Time{}
+		e.renewDeadAt = time.Time{}
+		p.dirty.Store(true)
+	}
+	return nil
 }
 
 // Pause 暂停选号：账号退出选号候选，但**照常参与**签到 / 活跃上报 / 保活 / 余额刷新。

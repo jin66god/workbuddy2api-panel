@@ -84,6 +84,7 @@
     "client_name": "",
     "device_token": "",
     "device_token_file": "",
+    "device_token_intl": false,
     "passthrough_ip": false
   },
   "features": {

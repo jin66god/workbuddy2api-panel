@@ -407,7 +407,7 @@ function go(v) {
   document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('on', a.dataset.view === v));
   $('ttl').textContent = TITLES[v];
   if (v === 'models' && !$('mdBody').children.length) loadModels();
-  if (v === 'config') loadConfig();
+  if (v === 'config') { loadConfig(); loadDeviceTokenStatus(); }
   if (v === 'logs') loadLogs();
   // 实时任务只在任务中心可见时轮询，切走就停（后台标签页不该打上游）。
   if (v === 'taskscenter') startLive(); else stopLive();
@@ -1483,6 +1483,7 @@ const CFG_MAP = {
   idle_timeout_seconds: ['upstream', 'idle_timeout_seconds'], user_agent: ['upstream', 'user_agent'],
   cn_chat_base: ['cn', 'chat_base'], cn_billing_base: ['cn', 'billing_base'],
   global_chat_base: ['global', 'chat_base'], global_billing_base: ['global', 'billing_base'],
+  device_token_file: ['upstream', 'device_token_file'], device_token_intl: ['upstream', 'device_token_intl'],
   models_hidden: ['models', 'hidden'],
   account_spread_minutes: ['schedule', 'account_spread_minutes'],
   account_spread_min_gap_seconds: ['schedule', 'account_spread_min_gap_seconds'],
@@ -1507,7 +1508,7 @@ const CFG_MAP = {
  * 该字段（以及提示文案"留空 = 不鉴权"与现状不符的问题）单独处理。
  */
 const CLEARABLE_CFG = new Set(['user_agent', 'prompt_file', 'prompt_identity_override_text',
-  'cn_chat_base', 'cn_billing_base', 'global_chat_base', 'global_billing_base']);
+  'cn_chat_base', 'cn_billing_base', 'global_chat_base', 'global_billing_base', 'device_token_file']);
 
 function dig(obj, path) { return path.reduce((o, k) => (o == null ? undefined : o[k]), obj); }
 function put(obj, path, val) {
@@ -1551,6 +1552,34 @@ async function loadConfig() {
     $('cfgNote').textContent = '';
   } catch (e) { toast('读取配置失败：' + e.message, 'err'); }
 }
+
+// 外部设备令牌（X-Device-Token）脱敏状态：只展示来源/前缀/长度/时间，不回显令牌正文。
+function fmtDeviceTokenStatus(st) {
+  if (!st) return '设备令牌状态：未知';
+  const parts = [];
+  parts.push('来源：' + (st.mode || 'none'));
+  parts.push(st.ready ? '已就绪' : '未就绪');
+  if (st.token_prefix) parts.push('令牌 ' + st.token_prefix + ' · ' + (st.token_len || 0) + ' 字节');
+  if (st.pushed_accounts) parts.push('按号推送 ' + st.pushed_accounts + ' 个');
+  if (st.updated_at) parts.push('更新 ' + st.updated_at);
+  if (st.expires_at) parts.push('到期 ' + st.expires_at);
+  if (st.stale) parts.push('超过 5 分钟未更新');
+  return '设备令牌状态：' + parts.join(' · ');
+}
+async function loadDeviceTokenStatus() {
+  const el = $('dtStatus');
+  if (!el) return;
+  try { el.textContent = fmtDeviceTokenStatus(await api('device_token')); }
+  catch (e) { el.textContent = '设备令牌状态：读取失败（' + e.message + '）'; }
+}
+const btnDtRefresh = $('btnDtRefresh');
+if (btnDtRefresh) btnDtRefresh.onclick = async () => {
+  try {
+    const st = await api('device_token/refresh', { method: 'POST' });
+    const el = $('dtStatus');
+    if (el) el.textContent = fmtDeviceTokenStatus(st);
+  } catch (e) { toast('刷新设备令牌状态失败：' + e.message, 'err'); }
+};
 function collectConfig() {
   const f = $('cfgForm'), out = {};
   for (const [name, path] of Object.entries(CFG_MAP)) {

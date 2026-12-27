@@ -957,7 +957,7 @@ func (s *Scheduler) runKeepalive(spread, selective bool) {
 			}
 			log.Printf("keepalive %s: %v", logfmt.Label(st.UID, st.Nickname), err)
 			if errors.As(err, &ue) && ue.Kind == upstream.ErrSessionDead && !st.Disabled {
-				if s.cfg.Pool.NoteSessionDead(st.UID) {
+				if s.cfg.Pool.NoteSessionDeadAuth(a) {
 					log.Printf("keepalive %s: 连续 %d 次 12153 session dead — 禁用", logfmt.Label(st.UID, st.Nickname), pool.SessionDeadThreshold())
 				}
 			}
@@ -1080,9 +1080,9 @@ func (s *Scheduler) runBalanceRefresh(staggered bool) {
 						}
 						if atRejected {
 							// 本次 AT 已被上游 401 拒：完全不可用，立即退出选号。
-							s.cfg.Pool.MarkAuthRejected(uid)
+							s.cfg.Pool.MarkAuthRejectedAuth(a)
 						}
-						if s.cfg.Pool.NoteSessionDead(uid) {
+						if s.cfg.Pool.NoteSessionDeadAuth(a) {
 							log.Printf("WARN: [scheduler] 账号 %s 连续 %d 次 token 失效 → 禁用（需重新登录）",
 								logfmt.Label(uid, a.Nickname), pool.SessionDeadThreshold())
 						}

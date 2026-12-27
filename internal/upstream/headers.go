@@ -304,22 +304,6 @@ func (c *Client) billingUA(a *auth.Auth) string {
 	return "axios/1.16.1"
 }
 
-// resolveDeviceToken 解析本次请求的 X-Device-Token 取值。
-// 优先级：auth.Auth.DeviceToken（每号）> Client.DeviceToken（config 全局）> 文件兜底。
-// 三者皆空/读失败则返回空串（调用方不注入该头，优雅降级）。
-func (c *Client) resolveDeviceToken(a *auth.Auth) string {
-	if a != nil && a.DeviceToken != "" {
-		return a.DeviceToken
-	}
-	if c != nil && c.DeviceToken != "" {
-		return c.DeviceToken
-	}
-	if c != nil && c.DeviceTokenFile != "" {
-		return readDeviceTokenFile(c.DeviceTokenFile)
-	}
-	return ""
-}
-
 // injectDeviceToken 在 req 注入 X-Device-Token 头（仅当取到非空 token）。
 func (c *Client) injectDeviceToken(req *http.Request, a *auth.Auth) {
 	if tok := c.resolveDeviceToken(a); tok != "" {
@@ -443,6 +427,9 @@ type ChatMeta struct {
 	// 避免客户端只剩几秒时还按 120s 硬等——那样用户只会拿到无信息量的 499。
 	// 只约束**响应头之前**：Do 返回后立刻停表，正文/长生成不受影响。
 	HeaderBudget time.Duration
+	// PromptCacheKey 客户端显式携带的 prompt_cache_key 按账号隔离后的值；
+	// 空表示不改写客户端原字段（缺省注入仍按 (uid, 会话) 生成）。
+	PromptCacheKey string
 }
 
 // ForAccount 返回按账号隔离后的会话头族元数据副本（换号不沿用旧账号的会话 ID）：
@@ -456,6 +443,7 @@ func (m ChatMeta) ForAccount(uid string) ChatMeta {
 	m.ConversationID = scopedConversationID(uid, m.ConversationID)
 	m.ConversationRequestID = scopedTurnID(uid, m.ConversationRequestID)
 	m.TraceID = scopedTraceID(uid, m.TraceID)
+	m.PromptCacheKey = scopedPromptCacheKey(uid, m.PromptCacheKey)
 	return m
 }
 

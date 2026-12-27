@@ -237,11 +237,13 @@ type Config struct {
 		// ClientName 用量归属头取值（X-Product / X-IDE-Name / X-IDE-Type / X-IDE-Version）。
 		// 空 = 旧行为 X-Product="SaaS" 不设 X-IDE-*；配 "WorkBuddy" 则四头跟随。
 		ClientName string `json:"client_name"`
-		// DeviceToken 设备风控 Token（X-Device-Token 头）全局兜底；空 = 不注入。
-		// 每号 auth 文件的 device_token 键优先于本项。
+		// DeviceToken 设备令牌（X-Device-Token 头）静态全局兜底；空 = 不注入。
+		// 外部文件/目录、面板推送与每号 auth 文件的 device_token 见解析优先级说明。
 		DeviceToken string `json:"device_token"`
-		// DeviceTokenFile device token 文件路径兜底（宿主落盘的桌面端 token，5 分钟读取缓存）。
+		// DeviceTokenFile 外部设备令牌路径：单文件，或按号目录 <dir>/<uid>.txt（5 秒热读缓存）。
 		DeviceTokenFile string `json:"device_token_file"`
+		// DeviceTokenIntl 是否给国际版账号也发送 X-Device-Token；默认 false（仅 CN 发送）。
+		DeviceTokenIntl bool `json:"device_token_intl"`
 		// PassthroughIP 是否透传客户端 IP 给上游（默认 false，反代安全边界）。
 		PassthroughIP bool `json:"passthrough_ip"`
 	} `json:"upstream"`
@@ -597,6 +599,11 @@ func applyEnv(c *Config) {
 	}
 	if v := os.Getenv("WB2A_DEVICE_TOKEN_FILE"); v != "" {
 		c.Upstream.DeviceTokenFile = v
+	}
+	if v := os.Getenv("WB2A_DEVICE_TOKEN_INTL"); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.Upstream.DeviceTokenIntl = b
+		}
 	}
 	if v := os.Getenv("WB2A_PASSTHROUGH_IP"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {

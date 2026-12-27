@@ -70,5 +70,15 @@ func scopedTraceID(uid, id string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+// scopedPromptCacheKey 按 (账号, 客户端显式 prompt_cache_key) 派生该账号专属值：
+// 同账号内稳定复用（多轮/刷新重试保持前缀缓存），换到别的账号即为该号独立键，
+// 绝不复用上一账号的缓存键。
+func scopedPromptCacheKey(uid, id string) string {
+	if uid == "" || id == "" {
+		return id
+	}
+	return buildTimeOrderedUUID(uid, id, "cachekey")
+}
+
 // stripDashes 去掉 UUID 连字符，得到 32 位小写 hex 形态。
 func stripDashes(id string) string { return strings.ReplaceAll(id, "-", "") }

@@ -89,7 +89,7 @@ func (h *Handler) runSearch(ctx context.Context, query string, maxResults int, m
 					// 累计——否则一次边缘抖动就把健康号推向禁用。静态 Key 无 RT，
 					// 保持旧语义（refresh 必然失败 → 按账号凭证问题处置）。
 					if acct.RefreshTokenValue() == "" || refreshFailureIsVerdict(rerr) {
-						h.applyErrorPolicy(acct.UID, ue.Kind, ue.Msg, "", ue)
+						h.applyErrorPolicyFor(acct, acct.UID, ue.Kind, ue.Msg, "", ue)
 					} else {
 						h.cfg.Pool.CooldownSoftRate(acct.UID, jitterDur(wafCooldownBase), time.Time{}, "search refresh inconclusive")
 						h.cfg.Pool.NoteFailures(acct.UID)
@@ -132,7 +132,7 @@ func (h *Handler) runSearch(ctx context.Context, query string, maxResults int, m
 			if ue.Kind == upstream.ErrTokenRejected {
 				h.cfg.Pool.NoteFailures(acct.UID)
 			} else {
-				h.applyErrorPolicy(acct.UID, ue.Kind, ue.Msg, "", ue)
+				h.applyErrorPolicyFor(acct, acct.UID, ue.Kind, ue.Msg, "", ue)
 			}
 		} else {
 			// 传输层故障（非上游业务返回）：归因到**出口**（egress.go），不记到号上。
