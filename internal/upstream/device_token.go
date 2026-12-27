@@ -25,15 +25,15 @@ import (
 )
 
 var (
-	errDeviceTokenTooLarge = errors.New("device token too large (max 4096 bytes)")
+	errDeviceTokenTooLarge = errors.New("device token too large (max 65536 bytes)")
 	errDeviceTokenInvalid  = errors.New("device token must be single-line visible ASCII")
 )
 
 // deviceTokenFileTTL 外部文件热读缓存：5 秒（外部供给器约 3–4 分钟刷新一次）。
 const deviceTokenFileTTL = 5 * time.Second
 
-// DeviceTokenMaxLen 令牌最大字节数。真机 v3 令牌实测约 1.2–1.3KB，取 4KB 上限。
-const DeviceTokenMaxLen = 4096
+// DeviceTokenMaxLen 令牌最大字节数。真机 5.13.2 实测令牌约 28–38KB（含设备信息时更接近 30KB），取 64KB 上限。
+const DeviceTokenMaxLen = 65536
 
 const (
 	deviceTokenStaleAfter    = 5 * time.Minute

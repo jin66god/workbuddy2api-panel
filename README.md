@@ -499,7 +499,7 @@ curl -s http://localhost:7863/v1/search/messages \
 | `upstream.header_timeout_seconds` | 回落 `timeout_seconds` | 聊天首字节前（响应头）上限 |
 | `upstream.idle_timeout_seconds` | `300` | 聊天流中空闲上限（活跃续命，静默断流） |
 | `upstream.user_agent` | 空 | 出站 User-Agent 覆盖（空 = 按账号身份自动：CN `WorkBuddy/5.13.2` + CLI `2.185.0` · global `WorkBuddy/5.13.4` + CLI `2.185.0`）。官网「使用端」列按出站 UA 服务端归因 |
-| `upstream.device_token_file` | 空 | 外部 `X-Device-Token` 来源：单文件，或**按号目录**（`<dir>/<uid>.txt` → `<dir>/<uid>`；目录模式缺号严格不回退，登录阶段读 `default.txt`）。4KB 上限、仅可见 ASCII、5 秒热读；保存即热生效 |
+| `upstream.device_token_file` | 空 | 外部 `X-Device-Token` 来源：单文件，或**按号目录**（`<dir>/<uid>.txt` → `<dir>/<uid>`；目录模式缺号严格不回退，登录阶段读 `default.txt`）。64KB 上限、仅可见 ASCII、5 秒热读；保存即热生效 |
 | `upstream.device_token_intl` | `false` | 是否给国际版账号也发送 `X-Device-Token`（默认只给 CN 账号发送，避免多号共用同一设备令牌被关联） |
 | `upstream.device_token` | 空 | 静态全局兜底（优先级最低）。实时源优先级：按号推送 API > 文件/目录 > 全局推送 API > 账号凭证 `device_token` > 本项 |
 | `cn.chat_base` | `https://www.workbuddy.cn` | 国内版对话 / 模型目录 base 覆盖（空 = 内置默认；需重启） |
@@ -1321,7 +1321,7 @@ sudo chown -R 10001:10001 ./auths ./data ./config.json
 
 ### X-Device-Token（设备令牌，外部供给）
 
-国内版桌面端在登录、刷新、对话等第一方请求携带 `X-Device-Token`（形如 `v3:...`，实测约 1.2–1.3KB）。该令牌由官方桌面端内置的闭源图灵盾 SDK 在设备本地生成，**网关不内置、不下载、不伪造**；需要外部供给器生成后交给网关，不配置则不发该头。
+国内版桌面端在登录、刷新、对话等第一方请求携带 `X-Device-Token`（形如 `v3:...`，真机 5.13.2 实测约 28–38KB）。该令牌由官方桌面端内置的闭源图灵盾 SDK 在设备本地生成，**网关不内置、不下载、不伪造**；需要外部供给器生成后交给网关，不配置则不发该头。
 
 - **供给方式**（优先级从高到低）：面板按号推送 API（内存）→ `upstream.device_token_file`（单文件或按号目录）→ 面板全局推送 API（内存）→ 账号凭证里的 `device_token` → `upstream.device_token` 静态兜底。
 - **按号目录**（推荐多号）：把 `upstream.device_token_file` 指向一个目录，按账号放 `<uid>.txt`（或 `<uid>`），登录发起阶段可放 `default.txt`。目录模式缺号**严格不回退**，避免多个账号串用同一令牌。

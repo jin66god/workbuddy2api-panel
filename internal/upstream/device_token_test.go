@@ -135,12 +135,12 @@ func TestDeviceTokenSourcePriority(t *testing.T) {
 	}
 }
 
-// TestDeviceTokenFileDirectoryPerUID 目录模式按号严格隔离、4KB 上限、默认令牌用于登录。
+// TestDeviceTokenFileDirectoryPerUID 目录模式按号严格隔离、64KB 上限、默认令牌用于登录。
 func TestDeviceTokenFileDirectoryPerUID(t *testing.T) {
 	resetDeviceTokenFileCache()
 	dir := t.TempDir()
-	tok1 := "v3:" + strings.Repeat("A", 1200) // 真机令牌约 1.2KB，旧 1KB 上限会拒收
-	if len(tok1) <= 1024 || len(tok1) >= DeviceTokenMaxLen {
+	tok1 := "v3:" + strings.Repeat("A", 30000) // 真机 5.13.2 约 28–38KB，旧 4KB 上限会拒收
+	if len(tok1) < 28000 || len(tok1) >= DeviceTokenMaxLen {
 		t.Fatalf("test token len setup wrong: %d", len(tok1))
 	}
 	if err := os.WriteFile(filepath.Join(dir, "u1.txt"), []byte(tok1+"\n"), 0o600); err != nil {
@@ -164,7 +164,7 @@ func TestDeviceTokenFileDirectoryPerUID(t *testing.T) {
 	if got := c.LoginDeviceTokenFor("u1"); got != tok1 {
 		t.Errorf("login u1 token = %q want token file", got)
 	}
-	// 超 4KB 拒绝
+	// 超 64KB 拒绝
 	tooBig := filepath.Join(dir, "u3.txt")
 	if err := os.WriteFile(tooBig, []byte("v3:"+strings.Repeat("B", DeviceTokenMaxLen)), 0o600); err != nil {
 		t.Fatalf("write u3: %v", err)
@@ -217,6 +217,13 @@ func TestDeviceTokenPushStatusAndTTL(t *testing.T) {
 	c.ClearPushedDeviceToken("")
 	if got := c.resolveDeviceToken(&auth.Auth{AccessToken: "at", UID: "u1"}); got != "cfg-tok" {
 		t.Errorf("after clear global should fall back to config, got %q", got)
+	}
+	bigPush := "v3:" + strings.Repeat("C", 30000)
+	if _, err := c.SetPushedDeviceToken("ubig", bigPush, 0); err != nil {
+		t.Errorf("30KB pushed token should be accepted: %v", err)
+	}
+	if got := c.resolveDeviceToken(&auth.Auth{AccessToken: "at", UID: "ubig"}); got != bigPush {
+		t.Errorf("big pushed token resolve len=%d want %d", len(got), len(bigPush))
 	}
 	if _, err := c.SetPushedDeviceToken("u1", strings.Repeat("x", DeviceTokenMaxLen+1), 0); err == nil {
 		t.Errorf("over-limit pushed token should be rejected")

@@ -41,6 +41,19 @@ func TestDeviceTokenPanelAPI(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Fatalf("put per-account code=%d body=%s", rr.Code, rr.Body)
 	}
+	// 真机 30KB 级令牌（issue 实测 28–38KB）必须能通过推送。
+	big := "v3:" + strings.Repeat("D", 30000)
+	if rr = do("PUT", "/panel/api/accounts/u2/device_token", `{"token":"`+big+`"}`, true); rr.Code != http.StatusOK {
+		t.Fatalf("30KB token push code=%d body=%s", rr.Code, rr.Body)
+	}
+	if strings.Contains(rr.Body.String(), big) {
+		t.Fatal("30KB PUT response must not echo full token")
+	}
+	// 超过 128KiB 的请求体拒绝。
+	tooBig := `{"token":"` + strings.Repeat("x", 129*1024) + `"}`
+	if rr = do("PUT", "/panel/api/device_token", tooBig, true); rr.Code != http.StatusBadRequest {
+		t.Fatalf("oversized body code=%d want 400", rr.Code)
+	}
 	// 非法令牌含空格 → 400。
 	if rr = do("PUT", "/panel/api/device_token", `{"token":"bad token"}`, true); rr.Code != http.StatusBadRequest {
 		t.Fatalf("invalid token code=%d want 400", rr.Code)
@@ -54,7 +67,7 @@ func TestDeviceTokenPanelAPI(t *testing.T) {
 		t.Fatal("account status leaked token")
 	}
 	// 全局状态 + 刷新 + 清全部。
-	if rr = do("GET", "/panel/api/device_token", "", true); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"pushed_accounts":1`) {
+	if rr = do("GET", "/panel/api/device_token", "", true); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"pushed_accounts":2`) {
 		t.Fatalf("global status code=%d body=%s", rr.Code, rr.Body)
 	}
 	if rr = do("POST", "/panel/api/device_token/refresh", "", true); rr.Code != http.StatusOK {

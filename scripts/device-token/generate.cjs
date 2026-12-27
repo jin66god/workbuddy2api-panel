@@ -16,7 +16,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const MAX_LEN = 4096;
+const MAX_LEN = 65536; // 真机 5.13.2 实测令牌约 28–38KB
 
 function parseArgs(argv) {
   const out = {};

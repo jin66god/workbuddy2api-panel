@@ -1083,7 +1083,7 @@ type Client struct {
 	// 解析优先级（实时源优先）：按号推送 > 外部文件/目录 > 全局推送 > auth.DeviceToken > 本项。
 	DeviceToken string
 
-	// DeviceTokenFile 外部实时设备令牌路径（5 秒热读缓存，上限 4096 字节；支持单文件与
+	// DeviceTokenFile 外部实时设备令牌路径（5 秒热读缓存，上限 65536 字节；支持单文件与
 	// 按号目录 <dir>/<uid>.txt）。配置变更/手动刷新时立即清缓存。
 	DeviceTokenFile string
 

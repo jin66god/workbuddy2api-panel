@@ -24,7 +24,7 @@ import (
 	"github.com/linguo2625469/workbuddy2api-panel/internal/upstream"
 )
 
-const deviceTokenBodyMax = 16 << 10
+const deviceTokenBodyMax = 128 << 10
 
 // deviceTokenPutBody 推送请求体（ttl_seconds 省略/0 = 不设硬过期，上限 86400）。
 type deviceTokenPutBody struct {
@@ -41,11 +41,11 @@ func (p *Panel) upstreamForDeviceToken(w http.ResponseWriter) *upstream.Client {
 	return p.cfg.Upstream
 }
 
-// decodeDeviceTokenPut 解析并校验推送请求体（上限 16 KiB；业务校验由 upstream 层做）。
+// decodeDeviceTokenPut 解析并校验推送请求体（上限 128 KiB；业务校验由 upstream 层做）。
 func decodeDeviceTokenPut(w http.ResponseWriter, r *http.Request) (token string, ttl time.Duration, ok bool) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, deviceTokenBodyMax+1))
 	if err != nil || len(raw) > deviceTokenBodyMax {
-		writeErr(w, http.StatusBadRequest, "invalid body (max 16 KiB)")
+		writeErr(w, http.StatusBadRequest, "invalid body (max 128 KiB)")
 		return "", 0, false
 	}
 	var req deviceTokenPutBody

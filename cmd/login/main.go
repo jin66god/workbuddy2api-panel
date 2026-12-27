@@ -48,7 +48,7 @@ func loginDeviceNonce() string {
 }
 
 // loginDeviceToken 设备风控 token（X-Device-Token）；取不到不发。
-// 支持环境变量直传或文件；超 4KB / 含非法字符一律忽略（返回空，不注入）。
+// 支持环境变量直传或文件；超 64KB / 含非法字符一律忽略（返回空，不注入）。
 func loginDeviceToken() string {
 	tok := ""
 	if v := strings.TrimSpace(os.Getenv("CODEBUDDY_LOGIN_DEVICE_TOKEN")); v != "" {
@@ -58,7 +58,7 @@ func loginDeviceToken() string {
 			tok = strings.TrimSpace(string(b))
 		}
 	}
-	if tok == "" || len(tok) > 4096 {
+	if tok == "" || len(tok) > 65536 {
 		return ""
 	}
 	for i := 0; i < len(tok); i++ {
