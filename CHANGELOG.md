@@ -1,4 +1,4 @@
-## 未发布
+## v1.30.5
 
 ### 修复
 
@@ -14,6 +14,10 @@
 - **设备令牌登录写入**：面板登录与命令行 `login.sh` 在 `auth/state`、`auth/token`、`login/account` 三步都注入外部设备令牌，并把解析到的令牌随凭证写入 `device_token` 字段；已有账号重新登录且未配置外部实时源时保留原值。
 - **设备令牌面板入口**：配置页高级设置区新增设备令牌文件/目录输入、国际版开关与状态行（来源/前缀/长度/更新时间，脱敏），支持刷新状态；新增 `GET/PUT/DELETE /panel/api/device_token`、`POST /panel/api/device_token/refresh`、`GET/PUT/DELETE /panel/api/accounts/{uid}/device_token`。提供外部供给脚本 `scripts/device-token/generate.cjs` 与说明。
 - **刷新令牌短指纹日志**：刷新令牌轮换与 12153 吊销日志输出 12 位 SHA-256 指纹（`rt_fp`），不暴露令牌原文，便于排查同一 refresh token 的轮换与多端挤兑链路。
+
+### 镜像
+
+- `ghcr.io/jin66god/workbuddy2api:latest`
 
 ## v1.30.4
 
