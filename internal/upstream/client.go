@@ -1091,6 +1091,10 @@ type Client struct {
 	// 多号共用同一设备令牌会被上游关联成同一设备，国际版默认不发。
 	DeviceTokenIntl bool
 
+	// DeviceTokenLimit 设备令牌长度上限（字节，config upstream.device_token_max_len）。
+	// <=0 用默认 DeviceTokenMaxLen（65536）；上限 DeviceTokenMaxLenCap。
+	DeviceTokenLimit int
+
 	// dtCfgMu 保护设备令牌配置字段，供面板保存配置热生效（与请求路径并发读写）。
 	dtCfgMu sync.RWMutex
 
@@ -1098,6 +1102,13 @@ type Client struct {
 	dtPushMu     sync.Mutex
 	dtPushGlobal *pushedDeviceToken
 	dtPushByUID  map[string]*pushedDeviceToken
+	// dtPerUIDSticky 曾启用过按号推送（即使条目过期/被清也保持）——用于「按号推送模式下
+	// 无可用按号令牌时不回退到全局/静态令牌」，避免过期后静默切回多号共用的设备令牌。
+	// ClearAllPushedDeviceTokens 会重置它（管理员显式清空全部推送 = 退出按号推送模式）。
+	dtPerUIDSticky bool
+	// dtLastPushAt 最近一次推送（全局或按号）的时刻；条目过期被清后仍保留，供状态行显示
+	// 「外部供给器还活着没有」。ClearAllPushedDeviceTokens 重置。
+	dtLastPushAt time.Time
 
 	ChatBaseCN    string
 	BillingBaseCN string
@@ -2556,6 +2567,9 @@ func (c *Client) fetchV3ConfigModelMap(a *auth.Auth, ua string) (map[string]Mode
 	// X-Client-*：/v3/config 真机 3/3 条都带（含 CLI 两段式 UA 那条），说明注入挂在
 	// 客户端共享 HTTP 层而非某个 RPC 模块上（按 realm 隔离）。
 	c.injectClientIdentityHeaders(req, a)
+	// X-Device-Token：真机 RPC 族（chat/busy、v3/config、report、refresh）恒带；本函数
+	// 手工拼头不走 CommonHeaders，此前漏了这一头（与 CommonHeaders 的口径注释不一致）。
+	c.injectDeviceToken(req, a)
 	// X-CodeBuddy-Request 不发；X-Requested-With 按真机形态发送（见上）。
 	resp, err := c.HTTP.Do(req)
 	if err != nil {

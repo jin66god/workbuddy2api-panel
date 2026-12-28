@@ -1484,6 +1484,7 @@ const CFG_MAP = {
   cn_chat_base: ['cn', 'chat_base'], cn_billing_base: ['cn', 'billing_base'],
   global_chat_base: ['global', 'chat_base'], global_billing_base: ['global', 'billing_base'],
   device_token_file: ['upstream', 'device_token_file'], device_token_intl: ['upstream', 'device_token_intl'],
+  device_token_max_len: ['upstream', 'device_token_max_len'],
   models_hidden: ['models', 'hidden'],
   account_spread_minutes: ['schedule', 'account_spread_minutes'],
   account_spread_min_gap_seconds: ['schedule', 'account_spread_min_gap_seconds'],
@@ -1563,6 +1564,9 @@ function fmtDeviceTokenStatus(st) {
   if (st.pushed_accounts) parts.push('按号推送 ' + st.pushed_accounts + ' 个');
   if (st.updated_at) parts.push('更新 ' + st.updated_at);
   if (st.expires_at) parts.push('到期 ' + st.expires_at);
+  if (st.last_push_at) parts.push('最近推送 ' + st.last_push_at);
+  if (st.earliest_push_expiry) parts.push('最早到期 ' + st.earliest_push_expiry);
+  if (st.note) parts.push(st.note);
   if (st.stale) parts.push('超过 5 分钟未更新');
   return '设备令牌状态：' + parts.join(' · ');
 }

@@ -501,6 +501,7 @@ curl -s http://localhost:7863/v1/search/messages \
 | `upstream.user_agent` | 空 | 出站 User-Agent 覆盖（空 = 按账号身份自动：CN `WorkBuddy/5.13.2` + CLI `2.185.0` · global `WorkBuddy/5.13.4` + CLI `2.185.0`）。官网「使用端」列按出站 UA 服务端归因 |
 | `upstream.device_token_file` | 空 | 外部 `X-Device-Token` 来源：单文件，或**按号目录**（`<dir>/<uid>.txt` → `<dir>/<uid>`；目录模式缺号严格不回退，登录阶段读 `default.txt`）。64KB 上限、仅可见 ASCII、5 秒热读；保存即热生效 |
 | `upstream.device_token_intl` | `false` | 是否给国际版账号也发送 `X-Device-Token`（默认只给 CN 账号发送，避免多号共用同一设备令牌被关联） |
+| `upstream.device_token_max_len` | `65536` | 设备令牌长度上限（字节，范围 1024–131072；环境变量 `WB2A_DEVICE_TOKEN_MAX_LEN`）。真机令牌随装机软件清单增长（实测 1.2KB–30KB），超长被拒时可调大；保存即热生效 |
 | `upstream.device_token` | 空 | 静态全局兜底（优先级最低）。实时源优先级：按号推送 API > 文件/目录 > 全局推送 API > 账号凭证 `device_token` > 本项 |
 | `cn.chat_base` | `https://www.workbuddy.cn` | 国内版对话 / 模型目录 base 覆盖（空 = 内置默认；需重启） |
 | `cn.billing_base` | `https://www.workbuddy.cn` | 国内版积分 / 成长任务 base 覆盖（空 = 内置默认；与对话域一致。退回旧口径填 `https://www.codebuddy.cn`；需重启） |
@@ -1329,7 +1330,10 @@ sudo chown -R 10001:10001 ./auths ./data ./config.json
 - **登录链路**：`auth/state`、`auth/token`、`login/account` 三步都会带解析到的 `X-Device-Token`，面板与 `login.sh` 登录会把该值写入凭证文件 `device_token` 字段；已有账号重新登录且未配置外部实时源时保留旧值。
 - **国际版**：默认不发；确需启用时设 `upstream.device_token_intl=true` 或 `WB2A_DEVICE_TOKEN_INTL=1`。
 - **令牌有效期很短**：外部供给器须定时刷新；不同账号建议使用各自独立的令牌/设备，共用一枚会被上游关联为同一设备。
-- **状态自检**：面板「配置 → 上游与高级」有状态行（来源/前缀/长度/更新时间，脱敏，不含正文），点「刷新状态」立即清文件缓存；也可 `GET /panel/api/device_token` 或 `GET /panel/api/accounts/{uid}/device_token`。
+- **状态自检**：面板「配置 → 上游与高级」有状态行（来源/前缀/长度/更新时间/最近推送/最早到期，脱敏，不含正文），点「刷新状态」立即清文件缓存；也可 `GET /panel/api/device_token` 或 `GET /panel/api/accounts/{uid}/device_token`。
+- **按号推送过期不回退**：启用过按号推送（`PUT /panel/api/accounts/{uid}/device_token`）后，若条目全部过期或被单号清除，**不会**静默回退到全局推送/静态令牌（避免多号突然共用同一设备令牌）；需要退出按号模式请 `DELETE /panel/api/device_token?all=1`（清空全部推送并重置该模式）。
+- **外部供给器踩坑**：Linux 用 `wine64` 跑 Windows 版 `node.exe` 时，`wineserver` 会继承并占住 stdout/stderr 管道，导致调用方（systemd / shell `$(...)` / `subprocess.check_output`）永久卡住——务必把子进程 stdout/stderr **重定向到临时文件**再读取。登录链路只读 `default.txt`/按号目录 `<uid>.txt`/全局推送/静态配置，**不读按号内存推送**；按号推送场景重登前请先准备好 `<uid>.txt` 或全局令牌。
+- **长度上限**：`upstream.device_token_max_len`（默认 65536，可调 1024–131072；env `WB2A_DEVICE_TOKEN_MAX_LEN`）。
 
 ## 免责声明
 

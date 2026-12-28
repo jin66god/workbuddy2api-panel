@@ -1440,6 +1440,12 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
                 <div class="hint">默认关闭（只给 CN 账号发送），避免多号共用同一设备令牌被关联</div>
               </div>
             </div>
+            <div class="grid2">
+              <label class="fld"><span class="lb">设备令牌长度上限（字节）</span>
+                <input type="number" min="1024" max="131072" step="1" name="device_token_max_len" placeholder="65536">
+                <span class="hint">默认 65536；真机令牌随装机软件清单增长（实测 1.2KB–30KB），可调大到 131072；保存即热生效</span></label>
+              <div></div>
+            </div>
             <div class="hint" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px">
               <span id="dtStatus">设备令牌状态：加载中…</span>
               <button type="button" id="btnDtRefresh" class="xs">刷新状态</button>

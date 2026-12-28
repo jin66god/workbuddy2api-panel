@@ -244,6 +244,9 @@ type Config struct {
 		DeviceTokenFile string `json:"device_token_file"`
 		// DeviceTokenIntl 是否给国际版账号也发送 X-Device-Token；默认 false（仅 CN 发送）。
 		DeviceTokenIntl bool `json:"device_token_intl"`
+		// DeviceTokenMaxLen 设备令牌长度上限（字节）。0 = 默认 65536；可调大以容纳更长的真机令牌
+		// （真机 5.13.x 实测 1.2KB–30KB 随装机软件清单增长）；上限 131072（与推送请求体 128KiB 对齐）。
+		DeviceTokenMaxLen int `json:"device_token_max_len"`
 		// PassthroughIP 是否透传客户端 IP 给上游（默认 false，反代安全边界）。
 		PassthroughIP bool `json:"passthrough_ip"`
 	} `json:"upstream"`
@@ -433,6 +436,8 @@ func Default() *Config {
 	// HeaderTimeoutSeconds/IdleTimeoutSeconds 默认 0（未设置态），回落见 normalize()。
 	c.Upstream.HeaderTimeoutSeconds = 0
 	c.Upstream.IdleTimeoutSeconds = 0
+	// DeviceTokenMaxLen 默认 65536（真机 5.13.2 实测约 28–38KB）；可配置见 normalize()。
+	c.Upstream.DeviceTokenMaxLen = 65536
 	// Global.Enabled 缺省 true（纯 CN 行为不变：CN 账号恒判 cn，global base 不被使用）；
 	// ChatBase/BillingBase 缺省空（回落内置默认）。
 	c.Global.Enabled = true
@@ -603,6 +608,11 @@ func applyEnv(c *Config) {
 	if v := os.Getenv("WB2A_DEVICE_TOKEN_INTL"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
 			c.Upstream.DeviceTokenIntl = b
+		}
+	}
+	if v := os.Getenv("WB2A_DEVICE_TOKEN_MAX_LEN"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			c.Upstream.DeviceTokenMaxLen = n
 		}
 	}
 	if v := os.Getenv("WB2A_PASSTHROUGH_IP"); v != "" {
@@ -791,6 +801,13 @@ func (c *Config) normalize() error {
 	}
 	if c.Upstream.IdleTimeoutSeconds <= 0 {
 		c.Upstream.IdleTimeoutSeconds = 300
+	}
+	// 设备令牌长度上限：0/负 = 默认 65536；超过上限（131072，与推送请求体 128KiB 对齐）钳到上限。
+	if c.Upstream.DeviceTokenMaxLen <= 0 {
+		c.Upstream.DeviceTokenMaxLen = 65536
+	}
+	if c.Upstream.DeviceTokenMaxLen > 131072 {
+		c.Upstream.DeviceTokenMaxLen = 131072
 	}
 	if !strings.HasPrefix(c.Listen, ":") && !strings.Contains(c.Listen, ":") {
 		c.Listen = ":" + c.Listen

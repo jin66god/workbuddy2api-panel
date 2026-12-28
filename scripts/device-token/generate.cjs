@@ -45,8 +45,14 @@ function validToken(tok) {
 }
 
 async function fetchToken({ sdkDir, channel, product, version, timeoutMs }) {
-  const entry = path.join(sdkDir, 'index.cjs');
-  if (!fs.existsSync(entry)) throw new Error('SDK 目录缺少 index.cjs: ' + sdkDir);
+  // 两种官方客户端布局都兼容：带 index.cjs 的垫片目录，或只有 build/Release/turing_sdk.node
+  // 的原生目录（社区实测国内客户端可能没有 index.cjs）。
+  const shim = path.join(sdkDir, 'index.cjs');
+  const native = path.join(sdkDir, 'build', 'Release', 'turing_sdk.node');
+  let entry = '';
+  if (fs.existsSync(shim)) entry = shim;
+  else if (fs.existsSync(native)) entry = native;
+  if (!entry) throw new Error('SDK 目录缺少 index.cjs 与 build/Release/turing_sdk.node: ' + sdkDir);
   const binding = require(entry);
   if (typeof binding.isSupported === 'function' && !binding.isSupported()) {
     const why = typeof binding.getLoadError === 'function' ? binding.getLoadError() : 'unsupported';
@@ -96,18 +102,34 @@ async function pushToken({ base, apiKey, uid, token, ttl, timeoutMs }) {
   }
 }
 
+const USAGE = [
+  '用法：node generate.cjs --sdk <turing-sdk 目录> [--out <令牌文件>] [--push <面板地址> --api-key <key> [--uid <uid>] [--ttl 600]]',
+  '  --sdk            官方桌面端 resources/app.asar.unpacked/native/turing-sdk 目录（或设 WB_TURING_SDK_DIR）',
+  '  --out            原子写文件（先写 .tmp 再 rename）',
+  '  --push           面板地址，如 http://127.0.0.1:7863（PUT /panel/api/device_token）',
+  '  --api-key        API key (Bearer auth, same as config api_key)',
+  '  --uid            按号推送 PUT /panel/api/accounts/<uid>/device_token（缺省为全局推送）',
+  '  --ttl            推送过期秒数（0 = 不设硬过期）',
+  '  --channel/--product/--version   SDK 口径（默认 109144 / WorkBuddy / 5.13.2，可用 WB_TURING_* 环境变量）',
+  '  --timeout-ms     SDK 取令牌超时（默认 15000）',
+].join('\n');
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  if (args.help === 'true' || args.h === 'true') {
+    console.log(USAGE);
+    return;
+  }
   const sdkDir = args.sdk || process.env.WB_TURING_SDK_DIR;
-  if (!sdkDir) throw new Error('缺少 --sdk <官方桌面端 native/turing-sdk 目录>');
+  if (!sdkDir) throw new Error('缺少 --sdk <官方桌面端 native/turing-sdk 目录>（--help 看用法）');
   if (!args.out && !args.push) throw new Error('至少提供 --out <文件> 或 --push <面板地址> --api-key <key>');
   if (args.push && !args.apiKey) throw new Error('--push 需要同时提供 --api-key');
   const timeoutMs = Number(args.timeoutMs || args['timeout-ms'] || 15000);
   const token = await fetchToken({
     sdkDir,
-    channel: args.channel || '109144',
-    product: args.product || 'WorkBuddy',
-    version: args.version || '5.13.2',
+    channel: args.channel || process.env.WB_TURING_CHANNEL || '109144',
+    product: args.product || process.env.WB_TURING_PRODUCT || 'WorkBuddy',
+    version: args.version || process.env.WB_TURING_VERSION || '5.13.2',
     timeoutMs,
   });
   if (args.out) writeAtomic(args.out, token);

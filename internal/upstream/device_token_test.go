@@ -215,8 +215,14 @@ func TestDeviceTokenPushStatusAndTTL(t *testing.T) {
 		t.Errorf("expired uid push should fall back to global push, got %q", got)
 	}
 	c.ClearPushedDeviceToken("")
+	// 用过按号推送（sticky）后，按号条目过期/清掉也不会回退全局/静态令牌（防多号串用）；
+	// 需要退出按号模式时清空全部推送。
+	if got := c.resolveDeviceToken(&auth.Auth{AccessToken: "at", UID: "u1"}); got != "" {
+		t.Errorf("per-uid mode should not fall back to static config after global cleared, got %q", got)
+	}
+	c.ClearAllPushedDeviceTokens()
 	if got := c.resolveDeviceToken(&auth.Auth{AccessToken: "at", UID: "u1"}); got != "cfg-tok" {
-		t.Errorf("after clear global should fall back to config, got %q", got)
+		t.Errorf("after clear-all should fall back to config, got %q", got)
 	}
 	bigPush := "v3:" + strings.Repeat("C", 30000)
 	if _, err := c.SetPushedDeviceToken("ubig", bigPush, 0); err != nil {
@@ -237,13 +243,86 @@ func TestDeviceTokenPushStatusAndTTL(t *testing.T) {
 func TestDeviceTokenIntlGate(t *testing.T) {
 	resetDeviceTokenFileCache()
 	c := &Client{}
-	c.SetDeviceTokenConfig("tok-cfg", "", false)
+	c.SetDeviceTokenConfig("tok-cfg", "", false, 0)
 	g := &auth.Auth{AccessToken: "at", UID: "gu1", Domain: "www.workbuddy.ai"}
 	if got := c.resolveDeviceToken(g); got != "" {
 		t.Errorf("global token default off, got %q", got)
 	}
-	c.SetDeviceTokenConfig("tok-cfg", "", true)
+	c.SetDeviceTokenConfig("tok-cfg", "", true, 0)
 	if got := c.resolveDeviceToken(g); got != "tok-cfg" {
 		t.Errorf("global token with intl enabled = %q want tok-cfg", got)
+	}
+}
+
+// TestDeviceTokenInjectedOnV3Config /v3/config 目录探测走手工拼头（不走 CommonHeaders），
+// 真机 RPC 族（chat/busy、v3/config、report、refresh）恒带 X-Device-Token —— 此前漏了这一头。
+func TestDeviceTokenInjectedOnV3Config(t *testing.T) {
+	resetDeviceTokenFileCache()
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("X-Device-Token")
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(`{"code":0,"data":{"models":[{"id":"m1"}],"agents":[{"name":"cli","models":["m1"]}]}}`))
+	}))
+	defer srv.Close()
+	c := &Client{HTTP: srv.Client(), ChatBaseCN: srv.URL}
+	a := &auth.Auth{AccessToken: "at", UID: "u1", DeviceToken: "tok-v3cfg"}
+	if _, err := c.fetchV3ConfigModelMap(a, "UA/1.0"); err != nil {
+		t.Fatalf("fetchV3ConfigModelMap: %v", err)
+	}
+	if got != "tok-v3cfg" {
+		t.Errorf("X-Device-Token = %q want tok-v3cfg", got)
+	}
+}
+
+// TestDeviceTokenPerUIDPushExpiryNoFallback 按号推送条目过期后不回退全局/静态令牌（避免串号）；
+// 状态给出 push_per_account/ready=false + note，最近推送时刻仍可读；清空全部推送退出按号模式。
+func TestDeviceTokenPerUIDPushExpiryNoFallback(t *testing.T) {
+	c := &Client{DeviceToken: "cfg-tok"}
+	if _, err := c.SetPushedDeviceToken("u1", "tok-uid", time.Millisecond); err != nil {
+		t.Fatalf("set uid push: %v", err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	a := &auth.Auth{AccessToken: "at", UID: "u1", DeviceToken: "auth-tok"}
+	if got := c.resolveDeviceToken(a); got != "" {
+		t.Errorf("expired per-uid push must not fall back to global/static token, got %q", got)
+	}
+	st := c.DeviceTokenStatus()
+	if st.Mode != "push_per_account" || st.Ready {
+		t.Errorf("status after expiry = %+v want push_per_account ready=false", st)
+	}
+	if st.Note == "" {
+		t.Errorf("status should explain no-fallback state")
+	}
+	if st.LastPushAt == "" {
+		t.Errorf("status should keep last_push_at after expiry")
+	}
+	c.ClearAllPushedDeviceTokens()
+	if got := c.resolveDeviceToken(a); got != "auth-tok" {
+		t.Errorf("after clear-all (exit per-uid mode) should fall back to auth token, got %q", got)
+	}
+}
+
+// TestDeviceTokenMaxLenConfigurable 长度上限可配（默认 65536，可调大/调小，超上限钳到 Cap）。
+func TestDeviceTokenMaxLenConfigurable(t *testing.T) {
+	resetDeviceTokenFileCache()
+	dir := t.TempDir()
+	long := "v3:" + strings.Repeat("A", 30000)
+	if err := os.WriteFile(filepath.Join(dir, "u1.txt"), []byte(long+"\n"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	a := &auth.Auth{AccessToken: "at", UID: "u1"}
+	c := &Client{}
+	c.SetDeviceTokenConfig("", dir, false, 4096)
+	if got := c.resolveDeviceToken(a); got != "" {
+		t.Errorf("30KB token should be rejected under max_len=4096, got len %d", len(got))
+	}
+	c.SetDeviceTokenConfig("", dir, false, 65536)
+	if got := c.resolveDeviceToken(a); got != long {
+		t.Errorf("30KB token should pass under default max_len, got len %d", len(got))
+	}
+	c.SetDeviceTokenConfig("", dir, false, 1<<30)
+	if got := c.MaxDeviceTokenLen(); got != DeviceTokenMaxLenCap {
+		t.Errorf("max_len should clamp to %d, got %d", DeviceTokenMaxLenCap, got)
 	}
 }

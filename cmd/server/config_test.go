@@ -983,3 +983,29 @@ func TestApplyCNChatBase(t *testing.T) {
 		t.Fatalf("空值覆盖了内置默认：chat=%q billing=%q", up2.ChatBaseCN, up2.BillingBaseCN)
 	}
 }
+
+// TestDeviceTokenMaxLenConfig device_token_max_len：缺省 65536、超上限钳到 131072、env 覆盖。
+func TestDeviceTokenMaxLenConfig(t *testing.T) {
+	c := Default()
+	if err := c.normalize(); err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	if c.Upstream.DeviceTokenMaxLen != 65536 {
+		t.Errorf("default device_token_max_len=%d want 65536", c.Upstream.DeviceTokenMaxLen)
+	}
+	over, err := ParseConfig([]byte(`{"upstream":{"device_token_max_len":999999}}`))
+	if err != nil {
+		t.Fatalf("parse over-limit: %v", err)
+	}
+	if over.Upstream.DeviceTokenMaxLen != 131072 {
+		t.Errorf("over-limit should clamp to 131072, got %d", over.Upstream.DeviceTokenMaxLen)
+	}
+	t.Setenv("WB2A_DEVICE_TOKEN_MAX_LEN", "4096")
+	envCfg, err := Load("")
+	if err != nil {
+		t.Fatalf("load env: %v", err)
+	}
+	if envCfg.Upstream.DeviceTokenMaxLen != 4096 {
+		t.Errorf("env override should be 4096, got %d", envCfg.Upstream.DeviceTokenMaxLen)
+	}
+}

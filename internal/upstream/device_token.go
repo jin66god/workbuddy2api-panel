@@ -32,8 +32,14 @@ var (
 // deviceTokenFileTTL 外部文件热读缓存：5 秒（外部供给器约 3–4 分钟刷新一次）。
 const deviceTokenFileTTL = 5 * time.Second
 
-// DeviceTokenMaxLen 令牌最大字节数。真机 5.13.2 实测令牌约 28–38KB（含设备信息时更接近 30KB），取 64KB 上限。
+// DeviceTokenMaxLen 令牌最大字节数默认值。真机 5.13.2 实测令牌约 28–38KB（含设备信息时更接近 30KB），
+// 取 64KB 默认上限；实际生效值可经 config upstream.device_token_max_len 调整（见 DeviceTokenMaxLenCap）。
 const DeviceTokenMaxLen = 65536
+
+// DeviceTokenMaxLenCap 可配置上限（upstream.device_token_max_len）的最大值 128 KiB。
+// 真机令牌长度随装机软件清单增长（干净机器约 1.2KB、软件多的机器 22–30KB），留出调大空间；
+// 上限与面板推送请求体上限（128 KiB）对齐，再大推送接口本身也收不下。
+const DeviceTokenMaxLenCap = 128 << 10
 
 const (
 	deviceTokenStaleAfter    = 5 * time.Minute
@@ -54,9 +60,13 @@ var dtFileCache = struct {
 
 // readDeviceTokenFile 读取并缓存 device token 文件；5 秒内复用上次结果。
 // 返回空串表示无可用 token（读失败 / 过长 / 非可见 ASCII / 空白）。
-func readDeviceTokenFile(path string) string {
+// maxLen<=0 用默认 DeviceTokenMaxLen；配置变更时 SetDeviceTokenConfig 会清缓存。
+func readDeviceTokenFile(path string, maxLen int) string {
 	if path == "" {
 		return ""
+	}
+	if maxLen <= 0 {
+		maxLen = DeviceTokenMaxLen
 	}
 	now := time.Now()
 	dtFileCache.mu.Lock()
@@ -64,7 +74,7 @@ func readDeviceTokenFile(path string) string {
 	if e, ok := dtFileCache.entries[path]; ok && now.Sub(e.readAt) < deviceTokenFileTTL {
 		return e.token
 	}
-	tok, err := readTrimmedFile(path, DeviceTokenMaxLen)
+	tok, err := readTrimmedFile(path, maxLen)
 	if err != nil {
 		tok = ""
 	}
@@ -108,9 +118,12 @@ func ValidDeviceToken(tok string) bool {
 }
 
 // cleanDeviceToken 归一化并校验令牌文本（trim 首尾空白后判长度与可见 ASCII）。
-func cleanDeviceToken(raw string) (string, error) {
+func cleanDeviceToken(raw string, maxLen int) (string, error) {
+	if maxLen <= 0 {
+		maxLen = DeviceTokenMaxLen
+	}
 	tok := strings.TrimSpace(raw)
-	if len(tok) > DeviceTokenMaxLen {
+	if len(tok) > maxLen {
 		return "", errDeviceTokenTooLarge
 	}
 	if !ValidDeviceToken(tok) {
@@ -152,13 +165,13 @@ func readTrimmedFile(path string, maxLen int) (string, error) {
 //   - 普通文件：直接热读。
 //
 // isDir 让调用方区分「目录模式缺号」与「未配置文件」。
-func readDeviceTokenSource(path, uid string) (tok string, isDir bool) {
+func readDeviceTokenSource(path, uid string, maxLen int) (tok string, isDir bool) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return "", false
 	}
 	if !info.IsDir() {
-		return readDeviceTokenFile(path), false
+		return readDeviceTokenFile(path, maxLen), false
 	}
 	name := "default"
 	if uid != "" {
@@ -169,7 +182,7 @@ func readDeviceTokenSource(path, uid string) (tok string, isDir bool) {
 	}
 	for _, cand := range []string{filepath.Join(path, name+".txt"), filepath.Join(path, name)} {
 		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
-			return readDeviceTokenFile(cand), true
+			return readDeviceTokenFile(cand, maxLen), true
 		}
 	}
 	return "", true
@@ -189,12 +202,17 @@ func (p *pushedDeviceToken) expired(now time.Time) bool {
 // pushedSnapshot 解析所需的推送态快照（持锁一次取齐）。
 type pushedSnapshot struct {
 	perUID     string
+	perUIDAt   time.Time
+	perUIDExp  time.Time
 	global     string
 	globalAt   time.Time
 	globalExp  time.Time
 	globalSet  bool
 	count      int
-	perUIDOnly bool // 启用了按号推送且无全局推送
+	perUIDOnly bool // 启用了按号推送（含历史启用）且无全局推送 → 不回退全局/静态令牌
+	// 最近一次推送时刻（含已过期条目，跨清理保留）/ 当前条目里最早过期时刻（可观测用，零值=无）。
+	lastPushAt     time.Time
+	earliestExpiry time.Time
 }
 
 // snapshotPushed 加锁读取推送态并顺带清理过期条目。
@@ -216,6 +234,8 @@ func (c *Client) snapshotPushed(uid string, now time.Time) pushedSnapshot {
 	if uid != "" {
 		if v := c.dtPushByUID[uid]; v != nil {
 			s.perUID = v.token
+			s.perUIDAt = v.updatedAt
+			s.perUIDExp = v.expiresAt
 		}
 	}
 	if g := c.dtPushGlobal; g != nil {
@@ -225,36 +245,70 @@ func (c *Client) snapshotPushed(uid string, now time.Time) pushedSnapshot {
 		s.globalSet = true
 	}
 	s.count = len(c.dtPushByUID)
-	s.perUIDOnly = s.count > 0 && !s.globalSet
+	// 曾启用按号推送（dtPerUIDSticky）即按「按号模式」处理：条目全部过期/被清单号后也不
+	// 回退到全局/静态令牌，避免静默切回多号共用的设备令牌。管理员清空全部推送才重置。
+	s.perUIDOnly = (s.count > 0 || c.dtPerUIDSticky) && !s.globalSet
+	s.lastPushAt = c.dtLastPushAt
+	for _, v := range c.dtPushByUID {
+		if v == nil || v.expiresAt.IsZero() {
+			continue
+		}
+		if s.earliestExpiry.IsZero() || v.expiresAt.Before(s.earliestExpiry) {
+			s.earliestExpiry = v.expiresAt
+		}
+	}
+	if g := c.dtPushGlobal; g != nil && !g.expiresAt.IsZero() {
+		if s.earliestExpiry.IsZero() || g.expiresAt.Before(s.earliestExpiry) {
+			s.earliestExpiry = g.expiresAt
+		}
+	}
 	return s
 }
 
 // SetDeviceTokenConfig 原子替换设备令牌配置（启动装配 + 面板配置热生效）。
-func (c *Client) SetDeviceTokenConfig(token, file string, intl bool) {
+// maxLen<=0 用默认 DeviceTokenMaxLen；>DeviceTokenMaxLenCap 时钳到上限。
+func (c *Client) SetDeviceTokenConfig(token, file string, intl bool, maxLen int) {
 	if c == nil {
 		return
+	}
+	if maxLen <= 0 {
+		maxLen = DeviceTokenMaxLen
+	}
+	if maxLen > DeviceTokenMaxLenCap {
+		maxLen = DeviceTokenMaxLenCap
 	}
 	c.dtCfgMu.Lock()
 	c.DeviceToken = token
 	c.DeviceTokenFile = file
 	c.DeviceTokenIntl = intl
+	c.DeviceTokenLimit = maxLen
 	c.dtCfgMu.Unlock()
 	invalidateDeviceTokenFileCache()
 }
 
 // deviceTokenConfig 读取当前生效的设备令牌配置。
-func (c *Client) deviceTokenConfig() (token, file string, intl bool) {
+func (c *Client) deviceTokenConfig() (token, file string, intl bool, maxLen int) {
 	if c == nil {
-		return "", "", false
+		return "", "", false, DeviceTokenMaxLen
 	}
 	c.dtCfgMu.RLock()
 	defer c.dtCfgMu.RUnlock()
-	return c.DeviceToken, c.DeviceTokenFile, c.DeviceTokenIntl
+	maxLen = c.DeviceTokenLimit
+	if maxLen <= 0 {
+		maxLen = DeviceTokenMaxLen
+	}
+	return c.DeviceToken, c.DeviceTokenFile, c.DeviceTokenIntl, maxLen
+}
+
+// MaxDeviceTokenLen 当前生效的令牌长度上限（供面板登录链路校验复用）。
+func (c *Client) MaxDeviceTokenLen() int {
+	_, _, _, maxLen := c.deviceTokenConfig()
+	return maxLen
 }
 
 // DeviceTokenIntlEnabled 报告国际版账号是否允许发送 X-Device-Token。
 func (c *Client) DeviceTokenIntlEnabled() bool {
-	_, _, intl := c.deviceTokenConfig()
+	_, _, intl, _ := c.deviceTokenConfig()
 	return intl
 }
 
@@ -263,7 +317,7 @@ func (c *Client) resolveDeviceToken(a *auth.Auth) string {
 	if c == nil {
 		return ""
 	}
-	cfgTok, cfgFile, intl := c.deviceTokenConfig()
+	cfgTok, cfgFile, intl, maxLen := c.deviceTokenConfig()
 	if a != nil && a.IsGlobal() && !intl {
 		return ""
 	}
@@ -278,7 +332,7 @@ func (c *Client) resolveDeviceToken(a *auth.Auth) string {
 	}
 	// 2) 外部文件 / 按号目录
 	if cfgFile != "" {
-		if tok, isDir := readDeviceTokenSource(cfgFile, uid); tok != "" {
+		if tok, isDir := readDeviceTokenSource(cfgFile, uid, maxLen); tok != "" {
 			return tok
 		} else if isDir && uid != "" {
 			return "" // 目录模式缺号：严格不回退，避免跨号共用令牌
@@ -312,10 +366,10 @@ func (c *Client) LoginDeviceTokenFor(uid string) string {
 	if c == nil {
 		return ""
 	}
-	cfgTok, cfgFile, _ := c.deviceTokenConfig()
+	cfgTok, cfgFile, _, maxLen := c.deviceTokenConfig()
 	snap := c.snapshotPushed("", time.Now())
 	if cfgFile != "" {
-		if tok, _ := readDeviceTokenSource(cfgFile, uid); tok != "" {
+		if tok, _ := readDeviceTokenSource(cfgFile, uid, maxLen); tok != "" {
 			return tok
 		}
 	}
@@ -331,7 +385,7 @@ func (c *Client) SetPushedDeviceToken(uid, token string, ttl time.Duration) (Dev
 	if c == nil {
 		return zero, errors.New("upstream client unavailable")
 	}
-	tok, err := cleanDeviceToken(token)
+	tok, err := cleanDeviceToken(token, c.MaxDeviceTokenLen())
 	if err != nil {
 		return zero, err
 	}
@@ -348,6 +402,7 @@ func (c *Client) SetPushedDeviceToken(uid, token string, ttl time.Duration) (Dev
 	}
 	entry := &pushedDeviceToken{token: tok, updatedAt: now, expiresAt: exp}
 	c.dtPushMu.Lock()
+	c.dtLastPushAt = now
 	if uid == "" {
 		c.dtPushGlobal = entry
 	} else {
@@ -359,6 +414,8 @@ func (c *Client) SetPushedDeviceToken(uid, token string, ttl time.Duration) (Dev
 			return zero, errors.New("too many pushed accounts (max 2048)")
 		}
 		c.dtPushByUID[uid] = entry
+		// 进入按号推送模式：此后即使条目过期/被清单个号，也不静默回退到全局/静态令牌。
+		c.dtPerUIDSticky = true
 	}
 	c.dtPushMu.Unlock()
 	return c.DeviceTokenStatus(), nil
@@ -386,6 +443,8 @@ func (c *Client) ClearAllPushedDeviceTokens() {
 	c.dtPushMu.Lock()
 	c.dtPushGlobal = nil
 	c.dtPushByUID = nil
+	c.dtPerUIDSticky = false // 显式清空全部 = 退出按号推送模式，恢复普通优先级回退
+	c.dtLastPushAt = time.Time{}
 	c.dtPushMu.Unlock()
 }
 
@@ -409,6 +468,11 @@ type DeviceTokenStatus struct {
 	UpdatedAt      string `json:"updated_at,omitempty"`
 	ExpiresAt      string `json:"expires_at,omitempty"`
 	PushedAccounts int    `json:"pushed_accounts"`
+	// LastPushAt 最近一次推送（全局或按号）的更新时刻；EarliestPushExpiry 全部推送条目里
+	// 最早到期的时刻——外部供给器还活着没有、下一次什么时候断，看这两个就够。
+	LastPushAt         string `json:"last_push_at,omitempty"`
+	EarliestPushExpiry string `json:"earliest_push_expiry,omitempty"`
+	Note               string `json:"note,omitempty"`
 }
 
 // maskDeviceToken 只保留前 4 个字符（短令牌直接省略）。
@@ -429,7 +493,7 @@ func (c *Client) AccountDeviceTokenStatus(uid string, a *auth.Auth) map[string]a
 	if c == nil {
 		return out
 	}
-	cfgTok, cfgFile, intl := c.deviceTokenConfig()
+	cfgTok, cfgFile, intl, maxLen := c.deviceTokenConfig()
 	if a != nil && a.IsGlobal() && !intl {
 		out["source"], out["note"] = "none", "国际版未启用 X-Device-Token（upstream.device_token_intl=false）"
 		return out
@@ -437,10 +501,16 @@ func (c *Client) AccountDeviceTokenStatus(uid string, a *auth.Auth) map[string]a
 	snap := c.snapshotPushed(uid, time.Now())
 	if snap.perUID != "" {
 		out["ready"], out["source"], out["token_prefix"], out["token_len"] = true, "push_per_account", maskDeviceToken(snap.perUID), len(snap.perUID)
+		if !snap.perUIDAt.IsZero() {
+			out["updated_at"] = snap.perUIDAt.UTC().Format(time.RFC3339)
+		}
+		if !snap.perUIDExp.IsZero() {
+			out["expires_at"] = snap.perUIDExp.UTC().Format(time.RFC3339)
+		}
 		return out
 	}
 	if cfgFile != "" {
-		if tok, isDir := readDeviceTokenSource(cfgFile, uid); tok != "" {
+		if tok, isDir := readDeviceTokenSource(cfgFile, uid, maxLen); tok != "" {
 			src := "file"
 			if isDir {
 				src = "dir"
@@ -478,9 +548,15 @@ func (c *Client) DeviceTokenStatus() DeviceTokenStatus {
 		return st
 	}
 	now := time.Now()
-	cfgTok, cfgFile, _ := c.deviceTokenConfig()
+	cfgTok, cfgFile, _, maxLen := c.deviceTokenConfig()
 	snap := c.snapshotPushed("", now)
 	st.PushedAccounts = snap.count
+	if !snap.lastPushAt.IsZero() {
+		st.LastPushAt = snap.lastPushAt.UTC().Format(time.RFC3339)
+	}
+	if !snap.earliestExpiry.IsZero() {
+		st.EarliestPushExpiry = snap.earliestExpiry.UTC().Format(time.RFC3339)
+	}
 	var tok string
 	var at time.Time
 	var exp time.Time
@@ -490,13 +566,17 @@ func (c *Client) DeviceTokenStatus() DeviceTokenStatus {
 		tok, at, exp = snap.global, snap.globalAt, snap.globalExp
 	case snap.count > 0:
 		st.Mode, st.Source, st.Ready = "push_per_account", "push", true
+	case snap.perUIDOnly:
+		// 按号推送模式但已无可用条目（全部过期/被清单号）：不回退全局/静态令牌。
+		st.Mode, st.Source = "push_per_account", "push"
+		st.Note = "按号推送条目已全部过期/被清除：不回退全局/静态令牌（清空全部推送可退出按号模式）"
 	case cfgFile != "":
 		info, err := os.Stat(cfgFile)
 		switch {
 		case err == nil && info.IsDir():
 			st.Mode, st.Source = "dir", "file"
 			at = info.ModTime()
-			if t, _ := readDeviceTokenSource(cfgFile, ""); t != "" {
+			if t, _ := readDeviceTokenSource(cfgFile, "", maxLen); t != "" {
 				st.Ready, tok = true, t
 			} else if entries, derr := os.ReadDir(cfgFile); derr == nil {
 				for _, e := range entries {
@@ -511,7 +591,7 @@ func (c *Client) DeviceTokenStatus() DeviceTokenStatus {
 		case err == nil:
 			st.Mode, st.Source = "file", "file"
 			at = info.ModTime()
-			if t := readDeviceTokenFile(cfgFile); t != "" {
+			if t := readDeviceTokenFile(cfgFile, maxLen); t != "" {
 				st.Ready, tok = true, t
 			}
 		default:

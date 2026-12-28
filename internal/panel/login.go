@@ -70,7 +70,7 @@ func (p *Panel) loginDeviceTokenFor(uid string) string {
 		tok = p.cfg.Upstream.LoginDeviceTokenFor(uid)
 	}
 	tok = strings.TrimSpace(tok)
-	if tok == "" || len(tok) > upstream.DeviceTokenMaxLen || !upstream.ValidDeviceToken(tok) {
+	if tok == "" || len(tok) > p.cfg.Upstream.MaxDeviceTokenLen() || !upstream.ValidDeviceToken(tok) {
 		return ""
 	}
 	return tok
