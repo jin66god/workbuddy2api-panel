@@ -1452,6 +1452,7 @@ $('btnLogPin').onclick = () => {
 const CFG_MAP = {
   strategy_domestic: ['pool', 'strategy', 'domestic'],
   strategy_international: ['pool', 'strategy', 'international'],
+  strategy_merged: ['pool', 'strategy', 'merged'],
   domestic_account_order: ['pool', 'account_order', 'domestic'],
   international_account_order: ['pool', 'account_order', 'international'],
   listen: ['listen'], api_key: ['api_key'],

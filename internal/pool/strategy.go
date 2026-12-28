@@ -17,6 +17,9 @@ const (
 type RegionStrategies struct {
 	Domestic      string `json:"domestic"`
 	International string `json:"international"`
+	// Merged 合并池（realm 空：auto: 合并模式 / 未指定域的选号，如联网搜索）使用的策略。
+	// 缺省 weighted_random（与历史行为一致）；可设 round_robin / sequential_exhaust。
+	Merged string `json:"merged"`
 }
 
 func (s RegionStrategies) Normalize() (RegionStrategies, error) {
@@ -24,7 +27,7 @@ func (s RegionStrategies) Normalize() (RegionStrategies, error) {
 		name  string
 		value *string
 	}{
-		{"domestic", &s.Domestic}, {"international", &s.International},
+		{"domestic", &s.Domestic}, {"international", &s.International}, {"merged", &s.Merged},
 	} {
 		*field.value = strings.ToLower(strings.TrimSpace(*field.value))
 		if *field.value == "" {
@@ -80,10 +83,13 @@ func (p *Pool) strategyForRealmLocked(realm string) string {
 		s = p.strategies.Domestic
 	case "global":
 		s = p.strategies.International
+	case "":
+		// 合并池（auto: 合并模式 / 未指定域）：用 pool.strategy.merged，缺省加权随机。
+		s = p.strategies.Merged
 	}
 	if s == "" {
 		return WeightedRandom
-	} // 无 realm 的旧入口不混用地区策略。
+	}
 	return s
 }
 
@@ -98,7 +104,8 @@ func (p *Pool) restoreSchedulingLocked(cursors map[string]scheduleCursor) {
 	p.scheduling = make(map[string]scheduleCursor, len(cursors))
 	for key, cursor := range cursors {
 		realm, _, ok := strings.Cut(key, "\x1f")
-		if ok && (realm == "cn" || realm == "global") &&
+		// realm 空 = 合并池游标（pool.strategy.merged 为有序策略时产生），同样持久化。
+		if ok && (realm == "cn" || realm == "global" || realm == "") &&
 			(cursor.Strategy == RoundRobin || cursor.Strategy == SequentialExhaust) {
 			p.scheduling[key] = cursor
 		}

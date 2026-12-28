@@ -1294,6 +1294,13 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
                   <option value="round_robin">轮询</option>
                   <option value="sequential_exhaust">顺序耗尽</option>
                 </select></label>
+              <label class="fld"><span class="lb">合并池调度策略</span>
+                <select name="strategy_merged">
+                  <option value="weighted_random">加权随机（默认）</option>
+                  <option value="round_robin">轮询</option>
+                  <option value="sequential_exhaust">顺序耗尽</option>
+                </select>
+                <span class="hint">auto: 合并模式 / 未指定域的选号使用</span></label>
             </div>
             <div class="grid3">
               <label class="fld"><span class="lb">国内版账号顺序（UID）</span>

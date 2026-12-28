@@ -18,18 +18,18 @@ func TestRegionStrategyConfigCompatibility(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c.Pool.Strategy.Domestic != pool.WeightedRandom || c.Pool.Strategy.International != pool.WeightedRandom {
+		if c.Pool.Strategy.Domestic != pool.WeightedRandom || c.Pool.Strategy.International != pool.WeightedRandom || c.Pool.Strategy.Merged != pool.WeightedRandom {
 			t.Fatalf("legacy defaults: %+v", c.Pool.Strategy)
 		}
 	}
-	c, err := ParseConfig([]byte(`{"pool":{"strategy":{"domestic":" ROUND_ROBIN ","international":"sequential_exhaust"},"account_order":{"international":["b","a"]}}}`))
+	c, err := ParseConfig([]byte(`{"pool":{"strategy":{"domestic":" ROUND_ROBIN ","international":"sequential_exhaust","merged":"round_robin"},"account_order":{"international":["b","a"]}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Pool.Strategy.Domestic != pool.RoundRobin || c.Pool.Strategy.International != pool.SequentialExhaust || c.Pool.AccountOrder.International[0] != "b" {
+	if c.Pool.Strategy.Domestic != pool.RoundRobin || c.Pool.Strategy.International != pool.SequentialExhaust || c.Pool.Strategy.Merged != pool.RoundRobin || c.Pool.AccountOrder.International[0] != "b" {
 		t.Fatalf("config=%+v", c.Pool)
 	}
-	for _, raw := range []string{`{"pool":{"strategy":{"domestic":"bad"}}}`, `{"pool":{"strategy":{"international":"bad"}}}`, `{"pool":{"strategy":"round_robin"}}`} {
+	for _, raw := range []string{`{"pool":{"strategy":{"domestic":"bad"}}}`, `{"pool":{"strategy":{"international":"bad"}}}`, `{"pool":{"strategy":{"merged":"bad"}}}`, `{"pool":{"strategy":"round_robin"}}`} {
 		_, err := ParseConfig([]byte(raw))
 		if err == nil || !strings.Contains(err.Error(), "strategy") {
 			t.Fatalf("invalid config err=%v", err)

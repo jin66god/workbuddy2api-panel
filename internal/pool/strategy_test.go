@@ -21,7 +21,7 @@ func orderedPool(t *testing.T, strategy string) *Pool {
 	for _, uid := range []string{"x", "y"} {
 		p.Add(&auth.Auth{UID: uid, Domain: "workbuddy.ai"})
 	}
-	if err := p.SetScheduling(RegionStrategies{strategy, strategy}, RegionAccountOrder{}); err != nil {
+	if err := p.SetScheduling(RegionStrategies{Domestic: strategy, International: strategy, Merged: strategy}, RegionAccountOrder{}); err != nil {
 		t.Fatal(err)
 	}
 	p.SetCostExploreInterval(0)
@@ -120,7 +120,7 @@ func TestOrderedAllCoolingNoFallbackOrCrossRealm(t *testing.T) {
 func TestOrderedCustomOrderHotUpdateAndMembership(t *testing.T) {
 	p := orderedPool(t, RoundRobin)
 	order := RegionAccountOrder{Domestic: []string{"c", "a", "c", "missing"}}
-	p.SetScheduling(RegionStrategies{RoundRobin, SequentialExhaust}, order)
+	p.SetScheduling(RegionStrategies{Domestic: RoundRobin, International: SequentialExhaust}, order)
 	order.Domestic[0] = "g" // 注入后外部修改不污染池。
 	for _, uid := range []string{"c", "a", "b", "d", "e", "f", "g", "c"} {
 		wantPick(t, p, nil, "m", "cn", uid)
@@ -128,7 +128,7 @@ func TestOrderedCustomOrderHotUpdateAndMembership(t *testing.T) {
 	p.Remove("c")
 	wantPick(t, p, nil, "m", "cn", "a")
 	p.Add(&auth.Auth{UID: "h"})
-	p.SetScheduling(RegionStrategies{SequentialExhaust, RoundRobin}, RegionAccountOrder{})
+	p.SetScheduling(RegionStrategies{Domestic: SequentialExhaust, International: RoundRobin}, RegionAccountOrder{})
 	wantPick(t, p, nil, "m", "cn", "a")
 	wantPick(t, p, nil, "m", "cn", "a")
 	if p.SetScheduling(RegionStrategies{Domestic: "bad"}, RegionAccountOrder{}) == nil {
@@ -143,7 +143,7 @@ func TestOrderedPersistenceLocalAndSnapshot(t *testing.T) {
 			p := New(fp)
 			accounts := []*auth.Auth{{UID: "a"}, {UID: "b"}, {UID: "x", Domain: "workbuddy.ai"}, {UID: "y", Domain: "workbuddy.ai"}}
 			p.SyncToDir(accounts)
-			s := RegionStrategies{strategy, strategy}
+			s := RegionStrategies{Domestic: strategy, International: strategy, Merged: strategy}
 			p.SetScheduling(s, RegionAccountOrder{})
 			wantPick(t, p, nil, "m", "cn", "a")
 			wantPick(t, p, nil, "m", "global", "x")
@@ -227,4 +227,30 @@ func TestSequentialCostExplorationDoesNotReplaceCurrent(t *testing.T) {
 	p.SetCostExploreInterval(time.Hour)
 	wantPick(t, p, nil, "m", "cn", "b")
 	wantPick(t, p, nil, "m", "cn", "a")
+}
+
+// TestMergedStrategyDefaultAndOrdered 合并池（realm 空：auto: 合并模式 / 未指定域选号）策略：
+// 缺省加权随机（与历史一致）；pool.strategy.merged 设为 round_robin 时按有序策略轮转。
+func TestMergedStrategyDefaultAndOrdered(t *testing.T) {
+	q := New("")
+	q.Add(&auth.Auth{UID: "a"})
+	q.Add(&auth.Auth{UID: "b"})
+	if got := q.StrategyForRealm(""); got != WeightedRandom {
+		t.Fatalf("merged default strategy = %q want weighted_random", got)
+	}
+	if err := q.SetScheduling(RegionStrategies{
+		Domestic: RoundRobin, International: WeightedRandom, Merged: RoundRobin,
+	}, RegionAccountOrder{Domestic: []string{"b", "a"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := q.StrategyForRealm(""); got != RoundRobin {
+		t.Fatalf("merged strategy = %q want round_robin", got)
+	}
+	wantPick(t, q, nil, "m", "", "b")
+	wantPick(t, q, nil, "m", "", "a")
+	wantPick(t, q, nil, "m", "", "b")
+	// 非法 merged 值被 Normalize 拒绝
+	if err := q.SetScheduling(RegionStrategies{Merged: "bad"}, RegionAccountOrder{}); err == nil {
+		t.Fatal("invalid merged strategy accepted")
+	}
 }

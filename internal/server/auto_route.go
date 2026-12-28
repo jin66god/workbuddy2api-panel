@@ -22,7 +22,7 @@ import (
 const autoRealmPrefix = "auto"
 
 // stickyStrategyRealm 返回会话粘性判断选号策略用的 realm：auto 用首选选号域 pickRealm
-// （pickRealm 为空时返回空串，池内 strategyForRealmLocked("") 回落 WeightedRandom 既定默认），
+// （pickRealm 为空 = 合并池，strategyForRealmLocked("") 取 pool.strategy.merged，缺省加权随机），
 // 避免在 round_robin 等有序策略部署下因传空 realm 而被静默当成加权随机。
 func stickyStrategyRealm(realm, pickRealm string, auto bool) string {
 	if auto {

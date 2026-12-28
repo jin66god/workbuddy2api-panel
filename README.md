@@ -190,7 +190,7 @@ WorkBuddy2API 是一个自托管的 **OpenAI 兼容反向代理网关**：通过
 
 | 能力 | 说明 |
 |---|---|
-| 地区独立调度 | `pool.strategy.domestic/international`：加权随机 / 轮询 / 顺序耗尽，可配账号顺序，热生效 |
+| 地区独立调度 | `pool.strategy.domestic/international`（另 `pool.strategy.merged` 管 auto: 合并池）：加权随机 / 轮询 / 顺序耗尽，可配账号顺序，热生效 |
 | 模型黑名单 | `models.hidden`：列表过滤 + 点名调用 400，热生效 |
 | 11158 / 11102 区分 | 账号类型无权限与模型不存在分别避让；模型锁按 realm 隔离；全池无权限返回 400 而非 503 |
 | 6021 queue.full | 渠道级容量满载：不罚号、不轮转，末端 `503 upstream_busy` |
@@ -530,6 +530,7 @@ curl -s http://localhost:7863/v1/search/messages \
 | `pool.idle_weight_max` | `5.0` | 闲置补偿权重封顶 |
 | `pool.strategy.domestic` | `weighted_random` | 国内版账号池调度：`weighted_random` / `round_robin` / `sequential_exhaust`，支持热更新 |
 | `pool.strategy.international` | `weighted_random` | 国际版账号池独立调度策略，同上；不改变既有地区路由 |
+| `pool.strategy.merged` | `weighted_random` | 合并池调度策略（`auto:` 合并模式 / 未指定域的选号，如联网搜索）：`weighted_random` / `round_robin` / `sequential_exhaust`；默认加权随机，热生效 |
 | `pool.account_order.domestic` / `international` | `[]` | 对应地区的 UID 优先顺序；未列出账号按 UID 排序追加；只用于轮询和顺序耗尽 |
 | `pool.prefer_expiring` | `true` | **快过期积分优先（硬优先，先于成本分层）**：只要池内还有「`expiring_soon` 窗口内有正余额批次」的可用账号，本轮调度就只在它们中间选——即使它们是收费层、池里有免费号，也先清快过期的（省下的积分到期同样归零）；三种策略均生效。快过期账号清空后自动回到全量。健康 / 积分保底 / 在途过滤仍在最前：触底号不接收费模型 |
 | `pool.expiring_soon` | `168h` | 快过期加权窗口：仅窗口内仍有有效批次的账号命中上述 ×3；窗口开大 → 命中账号变多、偏好被稀释；留空或 `0` 关闭 |
