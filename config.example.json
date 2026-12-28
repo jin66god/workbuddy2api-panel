@@ -71,6 +71,9 @@
     "chat_base": "",
     "billing_base": ""
   },
+  "auto_realm": {
+    "enabled": false
+  },
   "cn": {
     "chat_base": ""
   },
