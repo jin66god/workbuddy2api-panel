@@ -9,8 +9,8 @@ import "strings"
 // 取第一个 ":"，前段恰为 "cn"/"global"/"auto" 才剥离；否则视为裸名，realm=cn、bare=原串。
 // 大小写敏感（前缀必须是精确的小写枚举）。bare 即出站/选号/账本使用的裸模型名。
 //
-// auto: 是「自动选域」：解析后 realm 为空串，选域由 handler.autoRealmFor 按池状态决定
-// （规则见 auto_route.go）。裸名/显式 cn/显式 global 语义不变。
+// auto: 是「自动选域」（开关 auto_realm.enabled 控制）：解析后 realm 为空串，
+// 表示不固定域（合并候选池或免费域优先，规则见 auto_route.go）。裸名/显式 cn/显式 global 语义不变。
 //
 // 导出为 ResolveModel（cmd/server/main.go 粘性闭包需要），包内简写 resolveModel。
 func resolveModel(model string) (realm, bare string) {

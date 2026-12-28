@@ -68,6 +68,8 @@ type Config struct {
 	// false（显式逃生门）时即便 auth realm=global 也不提供 global: 模型名
 	// （modelList 不列 global 名单）。
 	GlobalEnabled bool
+	// AutoRealmEnabled auto: 前缀路由开关（config auto_realm.enabled，默认 false）。
+	AutoRealmEnabled bool
 
 	// ModelsHidden 模型黑名单原始条目（config models.hidden；Live 为 nil 的
 	// 裸用/测试路径经 loadLive() 归一化后使用）。
@@ -379,8 +381,8 @@ func (h *Handler) capacity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	realm, bareModel, autoRealm := resolveModelEx(model)
-	if autoRealm {
-		realm = h.autoRealmFor(bareModel)
+	if autoRealm && !h.cfg.AutoRealmEnabled {
+		realm, bareModel, autoRealm = "cn", model, false
 	}
 	modelAvailable, poolAvailable := h.cfg.Pool.CapacityForModel(bareModel, realm)
 	if _, hidden := h.loadLive().HiddenModels[realm+":"+bareModel]; hidden {
@@ -392,10 +394,23 @@ func (h *Handler) capacity(w http.ResponseWriter, r *http.Request) {
 		"available_accounts":       poolAvailable,
 	}
 	if autoRealm {
+		hm := h.loadLive().HiddenModels
 		cnN, _ := h.cfg.Pool.CapacityForModel(bareModel, "cn")
 		glN, _ := h.cfg.Pool.CapacityForModel(bareModel, "global")
-		resp["auto_realm"] = realm
+		if _, hidden := hm["cn:"+bareModel]; hidden {
+			cnN = 0
+		}
+		if _, hidden := hm["global:"+bareModel]; hidden {
+			glN = 0
+		}
+		pref := h.autoPreferredRealm(bareModel)
+		resp["auto_realm"] = pref
+		resp["auto_mode"] = "merged"
+		if pref != "" {
+			resp["auto_mode"] = "free"
+		}
 		resp["auto_accounts"] = map[string]int{"cn": cnN, "global": glN}
+		resp["model_available_accounts"] = cnN + glN
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -917,17 +932,18 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// realm 前缀解析（D6）：model 名可能带 "[realm:]" 前缀。剥出 realm + bareModel，
 	// bareModel 用于选号/粘性/出站 body 重写（前缀是网关侧路由协议，上游只认裸名）。
 	// 裸名 → ("cn", 原串)，CN 现状零回归。
-	// auto: 前缀：realm 由池状态现场算出（autoRealmFor），后续全按选定域走。
+	// auto: 前缀：realm 保持空串 = 两域合并候选池，域跟着选中的号走；
+	// 开关关闭（默认）时不识别该前缀，按原始裸名语义处理（默认行为零变化）。
 	realm, bareModel, autoRealm := resolveModelEx(peek.Model)
-	if autoRealm {
-		realm = h.autoRealmFor(bareModel)
+	if autoRealm && !h.cfg.AutoRealmEnabled {
+		realm, bareModel, autoRealm = "cn", peek.Model, false
 	}
-	// routeModel：交给会话粘性/缓存亲和闭包的模型名（保持 [realm:]bare 形态，
-	// auto 已解析成选定域，粘性按该域分配/校验，不会跨域绑错号）。
+	if autoRealm {
+		realm = ""
+	}
+	// routeModel：交给会话粘性/缓存亲和闭包的模型名。auto 保持 auto:<bare> 原样：
+	// 绑定与可用号校验都按裸模型在合并池内进行，不会因为域漂移而查错绑定。
 	routeModel := peek.Model
-	if autoRealm {
-		routeModel = realm + ":" + bareModel
-	}
 	// 测活（见 liveness.go）：钉死一个号只试一次，域跟着那个号走（模型名带它的域前缀），
 	// 不跨域、不看 models.hidden、不碰会话粘性。
 	pinned := livenessFrom(r.Context())
@@ -959,7 +975,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	// models.hidden 黑名单：点名调用直接拒绝，不打上游、不占选号。
 	// 与 /v1/models 的列表过滤对称（只藏列表不够，知道名字仍可硬调）。
-	if _, hide := h.loadLive().HiddenModels[realm+":"+bareModel]; hide && pinned == "" {
+	if _, hide := h.loadLive().HiddenModels[realm+":"+bareModel]; hide && pinned == "" && !autoRealm {
 		writeOpenAIErrorHint(w, http.StatusBadRequest, "model_unavailable",
 			"model is hidden by gateway configuration, try another model", "")
 		st.status = http.StatusBadRequest
@@ -1001,9 +1017,12 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	// 前缀缓存，换号就是几十万 token 的全量 miss）。
 	paramInvalidRetryUID := ""
 
-	// autoSwitched：auto: 请求已跨域顺延过一次（选不到号或 11102 模型不存在时切另一域）。
-	// 每请求最多一次，防止在两域间来回打转。
-	autoSwitched := false
+	// pickRealm：auto 请求的首选选号域（仅一边免费时非空，否则 "" = 合并池）。
+	// 一旦回落到合并池（""），本请求后续轮次固定用合并池，不在两域间来回切。
+	pickRealm := realm
+	if autoRealm {
+		pickRealm = h.autoPreferredRealm(bareModel)
+	}
 
 	// 会话粘性：从请求体提取会话键并解析绑定号（找不到/无效则 stickyUID 为空，走普通轮换）。
 	// ExtractKey 与粘性开关解耦（issue #35 侧）：关闭粘性时会话头族的聚合主键仍按
@@ -1144,6 +1163,10 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			if a, ok := h.cfg.Pool.Status(uid); ok && a.Realm != "" {
 				realm = a.Realm
 			}
+			attemptRate := modelRate
+			if autoRealm && h.cfg.Upstream != nil {
+				attemptRate = h.cfg.Upstream.ModelRate(realm, bareModel)
+			}
 			h.cfg.Usage.Add(time.Now(), realm, uid, delta.Model, usage.Delta{
 				PromptTokens:     delta.PromptTokens,
 				HasPromptTokens:  delta.HasPromptTokens,
@@ -1156,7 +1179,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				HasCacheTokens:   st.hasCache,
 				CacheHitTokens:   st.cacheHit,
 				CacheMissTokens:  st.cacheMiss,
-				ModelRate:        modelRate,
+				ModelRate:        attemptRate,
 				LatencyMs:        delta.LatencyMs,
 				HasLatency:       delta.HasLatencyMs,
 				TokensPerSecond:  delta.TokensPerSecond,
@@ -1290,31 +1313,33 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 		if acct == nil {
 			// 模型感知 + realm 感知选号：模型非空时启用 6004 模型级冷却豁免
-			// （healthyForModel），realm 谓词过滤跨域账号。
-			acct = h.cfg.Pool.PickExcludingForRealm(tried, bareModel, realm)
-		}
-		if acct == nil {
-			// auto 路由顺延：当前域此刻选不到号（并发刚打冷却 / 全被禁 / 在途满）而另一域
-			// 可用 → 原地切域再选，不消耗 MaxRotate 槽位、不算失败。每请求最多一次。
-			if autoRealm && !autoSwitched {
-				other := "global"
-				if realm == "global" {
-					other = "cn"
-				}
-				if h.autoRealmAvailable(other, bareModel) {
-					autoSwitched = true
-					realm = other
-					if h.cfg.Upstream != nil {
-						modelRate = h.cfg.Upstream.ModelRate(realm, bareModel)
-						if reqHints.RequestedEffort != "" {
-							st.effortEff = h.cfg.Upstream.ResolveEffortFor(realm, bareModel, reqHints.RequestedEffort)
+			// （healthyForModel），realm 谓词过滤跨域账号；auto 非免费优先时为合并池。
+			if !autoRealm {
+				acct = h.cfg.Pool.PickExcludingForRealm(tried, bareModel, realm)
+			} else {
+				// auto：先首选免费域（pickRealm，可为空），选不到号或只挑到该域 hidden
+				// 号时回落两域合并池；一旦进入合并池 pickRealm 固定为 ""，后续轮次不再切回。
+				for _, candRealm := range []string{pickRealm, ""} {
+					for {
+						acct = h.cfg.Pool.PickExcludingForRealm(tried, bareModel, candRealm)
+						if acct == nil {
+							break
 						}
+						if _, hide := h.loadLive().HiddenModels[acct.Realm()+":"+bareModel]; hide {
+							tried[acct.UID] = true
+							continue
+						}
+						break
 					}
-					log.Printf("INFO: [server] auto route: model=%s 当前域选不到号，顺延到 %s", bareModel, realm)
-					i--
-					continue
+					if acct != nil || pickRealm == "" {
+						break
+					}
+					pickRealm = ""
+					log.Printf("INFO: [server] auto route: model=%s 首选免费域暂不可选，本请求回落合并池", bareModel)
 				}
 			}
+		}
+		if acct == nil {
 			st.status = http.StatusServiceUnavailable
 			// 记下"是不是模型级阻塞"。选号返回 nil 有两种完全不同的成因：
 			//   (a) 池子真的没有可用号（账号级冷却/在途占满/积分保底）；
@@ -1371,6 +1396,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		st.uid = acct.UID
+		if autoRealm && h.cfg.Upstream != nil && reqHints.RequestedEffort != "" {
+			st.effortEff = h.cfg.Upstream.ResolveEffortFor(acct.Realm(), bareModel, reqHints.RequestedEffort)
+		}
 		// 同步昵称：请求流水行只写 uid8 时无法直观看是哪一号，昵称随本次选号带入日志行。
 		st.nick = acct.Nickname
 		tried[acct.UID] = true
@@ -1728,20 +1756,14 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			// 变成全池避让），末端还会给出「换另一个号重试」这种反向建议。立即透传上游
 			// 原文回 400，不发下次请求、不罚号。
 			if kind == upstream.ErrModelMissing {
-				// auto 路由：选定的域没有这个模型（目录缓存过期/缺失）→ 另一域可用就切域重试一次。
-				if autoRealm && !autoSwitched {
-					other := "global"
-					if realm == "global" {
-						other = "cn"
-					}
-					if h.autoRealmAvailable(other, bareModel) {
-						autoSwitched = true
-						realm = other
-						failKeepBinding(acct.UID)
-						log.Printf("INFO: [server] auto route: model=%s 当前域无此模型，顺延到 %s", bareModel, realm)
-						i--
-						continue
-					}
+				// auto 路由：当前优先域账号报 11102（该域无此模型）且尚未回落合并池
+				// → 本请求转合并池重试（fail 释放租约并解绑旧粘性号、tried 已排除当前号，不罚号）。每请求最多一次。
+				if autoRealm && pickRealm != "" {
+					pickRealm = ""
+					fail(acct.UID)
+					log.Printf("INFO: [server] auto route: model=%s 首选域无此模型(11102)，本请求回落合并池", bareModel)
+					i--
+					continue
 				}
 				h.applyErrorPolicyFor(acct, acct.UID, kind, string(respBody), bareModel, uerr)
 				failKeepBinding(acct.UID)

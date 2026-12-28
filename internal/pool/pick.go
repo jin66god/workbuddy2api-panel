@@ -336,7 +336,13 @@ func (p *Pool) floorBlockedForRealmModel(e *entry, model, realm string, now time
 	if p.modelRateOf == nil {
 		return false
 	}
-	rate := p.modelRateOf(realm, model)
+	rateRealm := realm
+	if rateRealm == "" {
+		// 合并候选池（realm 空 = 不按域过滤）时按账号自身所在域查目录倍率，
+		// 避免 global 号误用 cn 倍率判积分保底。
+		rateRealm = e.a.Realm()
+	}
+	rate := p.modelRateOf(rateRealm, model)
 	if rate == "" {
 		return false // 目录未覆盖：未知，放行（见上方注释）
 	}

@@ -6,30 +6,37 @@ import (
 )
 
 // autoRealmPrefix 是「自动选域」模型名前缀：auto:<裸模型名>（与 cn:/global: 并列）。
-// 可用时优先倍率低的域（例：global 0 < cn 0.11）；
-// 首选域不可用时直接走另一域，不做逐请求试探。
+//
+// 规则（仅在配置 auto_realm.enabled=true 时生效，默认关闭）：
+//   - 某域对该模型的生效倍率为 0（免费）而另一域非 0 时，优先用免费域（该域当前
+//     选不到号或返回 11102 模型不存在时，回落到两域合并池）；
+//   - 其余情况（两边倍率相等、两边都非 0 但数值不同、或两边都免费）不区分 cn/global，
+//     把两域可用账号放进同一候选池，走池内既有选号逻辑：会话粘性、快过期积分优先、
+//     实测免费成本分层与权重策略；
+//   - 域跟着号走：选中哪个域的账号就用哪个域出站、记账倍率与 effort 映射，出站前
+//     按账号所在域重算；
+//   - 注意：auto: 不保证会话粘性与前缀缓存连续性。同一会话优先复用已绑定号；绑定号
+//     对该模型不可用而换号时可能落到另一域的号上，跨域换号会使前缀缓存重新计算。
+//
+// 选号与目录读取全程只读 Pool 状态与倍率缓存，不调用任何带 Pick 副作用的目录探测。
 const autoRealmPrefix = "auto"
 
-// decideAutoRealm 是 auto 选域的纯决策（测试入口）：
-//
-//	cnAvail/glAvail：该域目录里有这个模型，且该域对此模型还有可出票账号
-//	cnRate/glRate：该域生效倍率原文（norm 后形如 "0" / "0.11"；空串=未知）
-//
-// 规则：两域都可用 → 倍率低者；相等、任一边倍率未知、或只有一边有数 → cn。
-// 只有一域可用 → 那一域。都不可用 → cn（交给既有选号错误路径报 no_healthy_account）。
-func decideAutoRealm(cnAvail, glAvail bool, cnRate, glRate string) string {
-	if !glAvail {
+// decidePreferredFreeRealm 按两域生效倍率判断应优先的免费域：仅一边为 0 时返回该域，否则空串。
+func decidePreferredFreeRealm(cnRate, glRate string) string {
+	cnFree := isZeroRate(cnRate)
+	glFree := isZeroRate(glRate)
+	switch {
+	case glFree && !cnFree:
+		return "global"
+	case cnFree && !glFree:
 		return "cn"
 	}
-	if !cnAvail {
-		return "global"
-	}
-	cnV, cnOK := parseRateValue(cnRate)
-	glV, glOK := parseRateValue(glRate)
-	if cnOK && glOK && glV < cnV {
-		return "global"
-	}
-	return "cn"
+	return ""
+}
+
+func isZeroRate(raw string) bool {
+	v, ok := parseRateValue(raw)
+	return ok && v == 0
 }
 
 func parseRateValue(raw string) (float64, bool) {
@@ -44,49 +51,25 @@ func parseRateValue(raw string) (float64, bool) {
 	return v, true
 }
 
-// autoRealmFor 按池的实时状态为 auto:<bare> 选域（调用方已剥出裸模型名）。
-//
-// 这是 auto 路由的判定开关：不看历史结果、不存状态，每次请求现算——
-// 账号被 6004 冷却（冷却到上游给的重置时刻）/积分触底/禁用时 CapacityForModel 立刻变 0，
-// 拨片自动翻到另一域；冷却到期自动翻回。选域与选号之间的并发竞态由请求内顺延兜底。
-func (h *Handler) autoRealmFor(bare string) string {
-	cnAvail := h.autoRealmAvailable("cn", bare)
-	glAvail := h.autoRealmAvailable("global", bare)
+// autoPreferredRealm 计算本请求的首选免费域：无免费优势（或该域此刻无可用号、
+// global 总开关关闭）时返回空串，表示直接用两域合并候选池。
+func (h *Handler) autoPreferredRealm(bare string) string {
 	cnRate, glRate := "", ""
 	if h.cfg.Upstream != nil {
 		cnRate = h.cfg.Upstream.ModelRate("cn", bare)
 		glRate = h.cfg.Upstream.ModelRate("global", bare)
 	}
-	return decideAutoRealm(cnAvail, glAvail, cnRate, glRate)
-}
-
-// autoRealmAvailable 报告 realm 域此刻能否服务该模型：
-//   - 目录里有这个模型（CN 走 10min 缓存目录；global 走 1h 缓存探测目录，GlobalEnabled 关则无）
-//   - 该域对此模型还有可出票账号（CapacityForModel：健康 + 未被此模型冷却 + 未触底）
-func (h *Handler) autoRealmAvailable(realm, bare string) bool {
-	if h.cfg.Pool == nil {
-		return false
+	pref := decidePreferredFreeRealm(cnRate, glRate)
+	if pref == "global" && !h.cfg.GlobalEnabled {
+		return ""
 	}
-	n, _ := h.cfg.Pool.CapacityForModel(bare, realm)
-	if n <= 0 {
-		return false
-	}
-	if realm == "global" {
-		if !h.cfg.GlobalEnabled {
-			return false
+	if pref != "" {
+		if h.cfg.Pool == nil {
+			return ""
 		}
-		ids, _ := h.fetchGlobalModels()
-		for _, id := range ids {
-			if id == bare {
-				return true
-			}
-		}
-		return false
-	}
-	for _, mi := range h.fetchDynamicModels() {
-		if mi.ID == bare {
-			return true
+		if n, _ := h.cfg.Pool.CapacityForModel(bare, pref); n <= 0 {
+			return ""
 		}
 	}
-	return false
+	return pref
 }

@@ -204,6 +204,14 @@ type Config struct {
 		BillingBase string `json:"billing_base"`
 	} `json:"global"`
 
+	AutoRealm struct {
+		// Enabled auto: 模型前缀路由开关。默认 false（关闭时 auto: 不被识别为前缀，
+		// 按未加此前缀时的原始语义走，默认行为零变化）。开启后 auto:<模型> 在
+		// 某域生效倍率为 0（免费）而另一域非 0 时优先用免费域，其余情况不区分
+		// cn/global，按既有池选号逻辑（粘性 / 快过期优先 / 成本分层）合并选号。
+		Enabled bool `json:"enabled"`
+	} `json:"auto_realm"`
+
 	CN struct {
 		// ChatBase 国内版 chat/模型目录上游 base 覆盖；空 = 回落内置默认
 		// https://www.workbuddy.cn（internal/upstream.New 的 ChatBaseCN，官方桌面端
