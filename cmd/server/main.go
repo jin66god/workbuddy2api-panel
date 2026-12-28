@@ -151,8 +151,8 @@ func main() {
 			Available:  p.AvailableUIDs,
 			// realm 感知闭包：带前缀模型名按 realm 过滤可用账号（跨 realm 不泄漏）；
 			// 裸名走 cn（现状零回归）。闭包内部 resolveModel 剥前缀，再按 realm 过滤。
-			AvailableForModel:  realmAwareAvailableForModel(p),
-			AssignableForModel: realmAwareAssignableForModel(p),
+			AvailableForModel:  realmAwareAvailableForModel(p, cfg.AutoRealm.Enabled),
+			AssignableForModel: realmAwareAssignableForModel(p, cfg.AutoRealm.Enabled),
 		})
 		sessRouter.LoadFromStore() // 启动时从 Redis 恢复粘性（读操作仅此处）
 		sessRouter.StartGC()
@@ -701,6 +701,8 @@ func restartRequiredFields(c *Config) []string {
 	out = append(out, "upstream.user_agent")
 	// cn.chat_base 同样只在装配期写进 up.ChatBaseCN（请求路径并发读取，不做热改）。
 	out = append(out, "cn.chat_base", "cn.billing_base", "global.chat_base", "global.billing_base")
+	// auto_realm.enabled 只在装配期写进 handler.Config（auto: 开关），面板保存后需重启。
+	out = append(out, "auto_realm.enabled")
 	if c.Upstash.URL != "" || c.Upstash.Token != "" {
 		out = append(out, "upstash")
 	}

@@ -16,9 +16,9 @@ import (
 //
 // 返回列表可能对快过期账号重复同一 UID，作为虚拟实例权重；会话哈希分配无需感知
 // 权重细节，已有绑定的快路径仍直接返回原账号，不做迁移。
-func realmAwareAvailableForModel(p *pool.Pool) func(model string) []string {
+func realmAwareAvailableForModel(p *pool.Pool, autoEnabled bool) func(model string) []string {
 	return func(model string) []string {
-		realm, bare := server.ResolveModel(model)
+		realm, bare := server.ResolveModelForSticky(model, autoEnabled)
 		return p.WeightedAvailableUIDsForModelRealm(bare, realm)
 	}
 }
@@ -26,9 +26,9 @@ func realmAwareAvailableForModel(p *pool.Pool) func(model string) []string {
 // realmAwareAssignableForModel 构造**新会话分配**用的 realm 感知闭包：
 // 口径 = healthy + 积分保底 + 在途 + 快过期硬优先（与 pool.pick 一致）。
 // 已有绑定的校验仍走 realmAwareAvailableForModel（不含硬优先），避免会话抖动。
-func realmAwareAssignableForModel(p *pool.Pool) func(model string) []string {
+func realmAwareAssignableForModel(p *pool.Pool, autoEnabled bool) func(model string) []string {
 	return func(model string) []string {
-		realm, bare := server.ResolveModel(model)
+		realm, bare := server.ResolveModelForSticky(model, autoEnabled)
 		return p.StickyAssignableForModelRealm(bare, realm)
 	}
 }

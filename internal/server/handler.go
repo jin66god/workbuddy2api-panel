@@ -404,11 +404,13 @@ func (h *Handler) capacity(w http.ResponseWriter, r *http.Request) {
 			glN = 0
 		}
 		pref := h.autoPreferredRealm(bareModel)
-		resp["auto_realm"] = pref
 		resp["auto_mode"] = "merged"
 		if pref != "" {
 			resp["auto_mode"] = "free"
+		} else {
+			pref = "merged"
 		}
+		resp["auto_realm"] = pref
 		resp["auto_accounts"] = map[string]int{"cn": cnN, "global": glN}
 		resp["model_available_accounts"] = cnN + glN
 	}
@@ -975,7 +977,17 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	// models.hidden 黑名单：点名调用直接拒绝，不打上游、不占选号。
 	// 与 /v1/models 的列表过滤对称（只藏列表不够，知道名字仍可硬调）。
-	if _, hide := h.loadLive().HiddenModels[realm+":"+bareModel]; hide && pinned == "" && !autoRealm {
+	liveHidden := h.loadLive().HiddenModels
+	hiddenDirect := false
+	if autoRealm {
+		// auto 跨两域：仅当两域都 hidden 时直接 400（只藏一域时选号跳过该域即可）。
+		_, hc := liveHidden["cn:"+bareModel]
+		_, hg := liveHidden["global:"+bareModel]
+		hiddenDirect = hc && hg
+	} else {
+		_, hiddenDirect = liveHidden[realm+":"+bareModel]
+	}
+	if hiddenDirect && pinned == "" {
 		writeOpenAIErrorHint(w, http.StatusBadRequest, "model_unavailable",
 			"model is hidden by gateway configuration, try another model", "")
 		st.status = http.StatusBadRequest
@@ -1047,11 +1059,25 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if pinned == "" && h.cfg.Session != nil && bindKey != "" {
 		// 按模型解析：绑定号在**当前模型**被 6004 限额时视为不可用 → 重新分配，
 		// 而不是钉在限额号上反复失败（"限额后换不动号"的正解）。
+		// 策略判断的 realm 入参用 strategyRealm（auto 用 pickRealm），避免合并池传空
+		// 串恒返回 WeightedRandom 而在 round_robin 部署下偷换策略。
+		strategyRealm := stickyStrategyRealm(realm, pickRealm, autoRealm)
 		resolve := h.cfg.Session.ResolveForModel
-		if h.cfg.Pool.StrategyForRealm(realm) != pool.WeightedRandom {
+		if h.cfg.Pool.StrategyForRealm(strategyRealm) != pool.WeightedRandom {
 			resolve = h.cfg.Session.LookupForModel
 		}
-		if uid, ok := resolve(bindKey, routeModel); ok {
+		if autoRealm && pickRealm != "" {
+			// 免费域优先（新会话落免费域、老会话绑定保留）：
+			// 先按合并池 Lookup 已有绑定——已绑在另一域（如 cn）的会话不迁移；
+			// 无可用绑定（含绑定号已不可用）时才把新分配限定到首选免费域。
+			// 非 WeightedRandom 策略下 LookupForModel 只查不分配，新会话交给下方
+			// 选号循环在 pickRealm 内按该域策略挑选。
+			if uid, ok := h.cfg.Session.LookupForModel(bindKey, routeModel); ok {
+				stickyUID = uid
+			} else if uid, ok := resolve(bindKey, pickRealm+":"+bareModel); ok {
+				stickyUID = uid
+			}
+		} else if uid, ok := resolve(bindKey, routeModel); ok {
 			stickyUID = uid
 		}
 	}
@@ -1325,7 +1351,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 						if acct == nil {
 							break
 						}
-						if _, hide := h.loadLive().HiddenModels[acct.Realm()+":"+bareModel]; hide {
+						if _, hide := liveHidden[acct.Realm()+":"+bareModel]; hide {
 							tried[acct.UID] = true
 							continue
 						}

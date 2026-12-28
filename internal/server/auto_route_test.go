@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/linguo2625469/workbuddy2api-panel/internal/auth"
+	"github.com/linguo2625469/workbuddy2api-panel/internal/pool"
 	"github.com/linguo2625469/workbuddy2api-panel/internal/session"
 	"github.com/linguo2625469/workbuddy2api-panel/internal/upstream"
 )
@@ -313,5 +315,130 @@ func TestAutoChatStickyAccount11102FallsBack(t *testing.T) {
 	served := calls[len(calls)-1].uid
 	if served == boundToken {
 		t.Fatalf("最终仍由报 11102 的旧号出票：calls=%+v", calls)
+	}
+}
+
+func TestStickyStrategyRealm(t *testing.T) {
+	if got := stickyStrategyRealm("cn", "global", true); got != "global" {
+		t.Errorf("auto 免费域优先应用 pickRealm，got %q", got)
+	}
+	if got := stickyStrategyRealm("cn", "", true); got != "" {
+		t.Errorf("auto 合并池应返回空串（既定默认），got %q", got)
+	}
+	if got := stickyStrategyRealm("cn", "global", false); got != "cn" {
+		t.Errorf("非 auto 应保持原 realm，got %q", got)
+	}
+}
+
+// 按生产 wiring 口径装配粘性路由（AvailableForModel / AssignableForModel 走 ResolveModelForSticky）。
+func newAutoProdSession(p *pool.Pool) *session.Router {
+	return session.New(session.Config{
+		TTL: time.Minute,
+		AvailableForModel: func(model string) []string {
+			r, b := ResolveModelForSticky(model, true)
+			return p.WeightedAvailableUIDsForModelRealm(b, r)
+		},
+		AssignableForModel: func(model string) []string {
+			r, b := ResolveModelForSticky(model, true)
+			return p.StickyAssignableForModelRealm(b, r)
+		},
+	})
+}
+
+func TestAutoChatStickyNewSessionsUseFreeRealmAndKeepOldBinding(t *testing.T) {
+	f := newAutoFakeUpstream(t, "m-free", "0.11", "0", func(token string) (int, string) {
+		return 200, sseOK
+	})
+	cnA := &auth.Auth{UID: "cn1", AccessToken: "at1", ExpiresAt: 9999999999}
+	glA := &auth.Auth{UID: "gl1", AccessToken: "gat1", ExpiresAt: 9999999999, Domain: "www.workbuddy.ai"}
+	p := testPoolWith(cnA, glA)
+	sess := newAutoProdSession(p)
+	h := NewHandler(Config{Pool: p, Upstream: f.up, Session: sess, AutoRealmEnabled: true, GlobalEnabled: true})
+	sendConv := func(conv string) string {
+		f.resetCalls()
+		rec := httptest.NewRecorder()
+		body := `{"model":"auto:m-free","metadata":{"conversation_id":"` + conv + `"},"messages":[{"role":"user","content":"hi"}]}`
+		h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body)))
+		if rec.Code != 200 {
+			t.Fatalf("conv %s code=%d body=%s", conv, rec.Code, rec.Body.String())
+		}
+		calls := f.snapshot()
+		return calls[len(calls)-1].uid
+	}
+	for i := 0; i < 20; i++ {
+		if tok := sendConv(fmt.Sprintf("conv-free-%d", i)); tok != "gat1" {
+			t.Fatalf("新会话 #%d 应落到免费域 global 号，实际 %s", i, tok)
+		}
+	}
+	// 老会话：预绑定在 cn1（收费域），请求时应保留不迁移到 global。
+	sess.Bind("conv-old-cn", "cn1")
+	if tok := sendConv("conv-old-cn"); tok != "at1" {
+		t.Fatalf("老会话已有 cn 绑定应保留，实际落到 %s", tok)
+	}
+}
+
+func TestAutoChatBothHiddenReturns400(t *testing.T) {
+	f := newAutoFakeUpstream(t, "m-hid", "0.11", "0.11", func(token string) (int, string) {
+		return 200, sseOK
+	})
+	p := testPoolWith(
+		&auth.Auth{UID: "cn1", AccessToken: "at1", ExpiresAt: 9999999999},
+		&auth.Auth{UID: "gl1", AccessToken: "gat1", ExpiresAt: 9999999999, Domain: "www.workbuddy.ai"},
+	)
+	// 两域都 hidden → 400，零上游调用。
+	h := NewHandler(Config{
+		Pool: p, Upstream: f.up, AutoRealmEnabled: true, GlobalEnabled: true,
+		ModelsHidden: []string{"cn:m-hid", "global:m-hid"},
+	})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"auto:m-hid","messages":[{"role":"user","content":"hi"}]}`)))
+	if rec.Code != 400 {
+		t.Fatalf("两域都 hidden 应 400，实际 code=%d", rec.Code)
+	}
+	if n := len(f.snapshot()); n != 0 {
+		t.Fatalf("hidden 不应打上游，实际调用 %d 次", n)
+	}
+
+	// 只藏 cn → 自动跳过 cn 号、落到 global。
+	f.resetCalls()
+	h2 := NewHandler(Config{
+		Pool: testPoolWith(
+			&auth.Auth{UID: "cn2", AccessToken: "at2", ExpiresAt: 9999999999},
+			&auth.Auth{UID: "gl2", AccessToken: "gat2", ExpiresAt: 9999999999, Domain: "www.workbuddy.ai"},
+		),
+		Upstream: f.up, AutoRealmEnabled: true, GlobalEnabled: true,
+		ModelsHidden: []string{"cn:m-hid"},
+	})
+	rec2 := httptest.NewRecorder()
+	h2.ServeHTTP(rec2, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"auto:m-hid","messages":[{"role":"user","content":"hi"}]}`)))
+	if rec2.Code != 200 {
+		t.Fatalf("只藏 cn 时 global 仍应可出票，code=%d", rec2.Code)
+	}
+	for _, c := range f.snapshot() {
+		if c.uid == "at2" {
+			t.Fatalf("cn 域已 hidden，不应打 cn 号：calls=%+v", f.snapshot())
+		}
+	}
+}
+
+func TestCapacityAutoMergedField(t *testing.T) {
+	f := newAutoFakeUpstream(t, "deepseek-v4.1-flash", "0.11", "0.11", func(token string) (int, string) {
+		return 200, sseOK
+	})
+	h := NewHandler(Config{
+		Pool: testPoolWith(
+			&auth.Auth{UID: "cn1", AccessToken: "at1", ExpiresAt: 9999999999},
+			&auth.Auth{UID: "gl1", AccessToken: "gat1", ExpiresAt: 9999999999, Domain: "www.workbuddy.ai"},
+		),
+		Upstream: f.up, AutoRealmEnabled: true, GlobalEnabled: true,
+	})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/capacity?model=auto:deepseek-v4.1-flash", nil))
+	var resp map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp["auto_realm"] != "merged" || resp["auto_mode"] != "merged" {
+		t.Errorf("merged 模式应返回明确值 merged，实际 %v", resp)
 	}
 }

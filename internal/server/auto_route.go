@@ -21,6 +21,16 @@ import (
 // 选号与目录读取全程只读 Pool 状态与倍率缓存，不调用任何带 Pick 副作用的目录探测。
 const autoRealmPrefix = "auto"
 
+// stickyStrategyRealm 返回会话粘性判断选号策略用的 realm：auto 用首选选号域 pickRealm
+// （pickRealm 为空时返回空串，池内 strategyForRealmLocked("") 回落 WeightedRandom 既定默认），
+// 避免在 round_robin 等有序策略部署下因传空 realm 而被静默当成加权随机。
+func stickyStrategyRealm(realm, pickRealm string, auto bool) string {
+	if auto {
+		return pickRealm
+	}
+	return realm
+}
+
 // decidePreferredFreeRealm 按两域生效倍率判断应优先的免费域：仅一边为 0 时返回该域，否则空串。
 func decidePreferredFreeRealm(cnRate, glRate string) string {
 	cnFree := isZeroRate(cnRate)

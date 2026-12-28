@@ -36,3 +36,17 @@ func resolveModelEx(model string) (realm, bare string, auto bool) {
 
 // ResolveModel 是 resolveModel 的导出面（跨包调用）。
 func ResolveModel(model string) (realm, bare string) { return resolveModel(model) }
+
+// ResolveModelForSticky 按开关口径解析模型名供会话粘性 wiring 使用，与 handler 选号域保持一致：
+// autoEnabled=true 时 auto: 解析为 ("", 裸名)（合并池口径）；autoEnabled=false 时 auto: 不当前缀，
+// 与 handler 关闭开关时一致按 ("cn", 原串) 返回，避免粘性可用集合按合并池而 handler 按 cn 走导致跨域解绑。
+func ResolveModelForSticky(model string, autoEnabled bool) (realm, bare string) {
+	r, b, a := resolveModelEx(model)
+	if a && !autoEnabled {
+		return "cn", model
+	}
+	if a {
+		return "", b
+	}
+	return r, b
+}

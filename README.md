@@ -506,6 +506,7 @@ curl -s http://localhost:7863/v1/search/messages \
 | `cn.billing_base` | `https://www.workbuddy.cn` | 国内版积分 / 成长任务 base 覆盖（空 = 内置默认；与对话域一致。退回旧口径填 `https://www.codebuddy.cn`；需重启） |
 | `global.chat_base` | 空 | 国际版对话 / 模型目录 base 覆盖（空 = 按账号 domain 选官方主机；需重启） |
 | `global.billing_base` | 空 | 国际版积分 / 成长任务 base 覆盖（空 = 同 chat base 口径；需重启） |
+| `auto_realm.enabled` | `false` | `auto:<模型>` 前缀自动选域开关（需重启）：一边生效倍率为 0 另一边非 0 时优先免费域；其余不区分 cn/global 合并选号（粘性 / 快过期积分优先）。开启后 `/v1/capacity?model=auto:<模型>` 额外返回 `auto_realm`（免费优先域，或合并模式时 `"merged"`）与 `auto_mode` |
 | `features.sanitize_blacklist_fingerprints` | `true` | 出站请求体黑名单指纹脱敏 |
 | `models.hidden` | `[]` | 模型黑名单：不对外暴露的模型。裸名=两域都藏；`"cn:xxx"`/`"global:xxx"`=只藏该域。`GET /v1/models` 列表过滤 + `POST /v1/chat/completions` 点名拒绝（400 `model_unavailable`）。面板保存后热生效 |
 | `prompt.mode` | `passthrough` | 系统提示词模式：`custom` = 网关用自有提示词替换客户端 system；`append` = 开头连续 system/developer 块后插网关提示词（既有消息逐字不动）；`passthrough` = 透传客户端原始 system（降级重试仍切中性提示词） |
