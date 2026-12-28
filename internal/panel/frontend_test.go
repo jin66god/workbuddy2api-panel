@@ -1939,3 +1939,44 @@ process.stdout.write(JSON.stringify(out));`
 		}
 	}
 }
+
+// TestPanelAccountTableNoHorizontalBlowout 回归：账号行里出现「模型冷却提示」时，
+// 整张账号表曾被撑破、右侧操作列被挤出视口（1280 视口实测 1465px vs 内容区 1007px）。
+// 根因：.rate-limits 写死 min-width:210px 且 .rate-limit 是不换行的 flex，状态列从 75px
+// 被撑到 232px。修法三条缺一不可：提示块列宽有上限、框内可换行、窄屏让用量/操作列换行。
+func TestPanelAccountTableNoHorizontalBlowout(t *testing.T) {
+	html, err := os.ReadFile("index.html")
+	if err != nil {
+		t.Fatalf("read index.html: %v", err)
+	}
+	s := string(html)
+
+	limits := regexp.MustCompile(`(?m)^\.rate-limits \{[^}]*\}`).FindString(s)
+	if limits == "" {
+		t.Fatal("找不到 .rate-limits 样式规则")
+	}
+	if strings.Contains(limits, "min-width: 210px") {
+		t.Errorf(".rate-limits 不能再写死 min-width:210px（会把状态列撑宽）: %s", limits)
+	}
+	if !strings.Contains(limits, "max-width") {
+		t.Errorf(".rate-limits 必须有 max-width 上限，否则长提示仍会撑宽状态列: %s", limits)
+	}
+
+	box := regexp.MustCompile(`(?s)\.rate-limit \{[^}]*\}`).FindString(s)
+	if box == "" {
+		t.Fatal("找不到 .rate-limit 样式规则")
+	}
+	for _, want := range []string{"flex-wrap: wrap", "min-width: 0"} {
+		if !strings.Contains(box, want) {
+			t.Errorf(".rate-limit 缺少 %q（长文案必须能在框内换行）: %s", want, box)
+		}
+	}
+	if !strings.Contains(s, "overflow-wrap: anywhere") {
+		t.Error("缺 overflow-wrap: anywhere：长模型名/时间串仍可能把列撑宽")
+	}
+	// 1280 视口（内容区约 1007px）放不下原单行排版：用量块与操作按钮必须能换行，
+	// 否则即使提示块收窄，整表仍会横向溢出（原表在无提示时已 1307px）。
+	if !strings.Contains(s, "@media (max-width: 1535px)") {
+		t.Error("缺窄屏媒体查询：≤1535px 时用量块与操作列需要允许换行，否则整表仍会横向溢出")
+	}
+}
