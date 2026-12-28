@@ -1,8 +1,21 @@
-## Unreleased
+## v1.31.0
+
+### 修复
+
+- **账号表模型冷却提示不再撑破状态列**：`.rate-limits` 去掉写死的 210px 最小宽度，改为 150–176px 区间并允许框内换行，单元格统一 `overflow-wrap:anywhere`；窄屏下用量块与操作列可换行、列内边距收紧——1280 视口起账号表不再横向溢出、把右侧操作列挤出视口（宽屏仍保持原单行排版）。
+- **X-Device-Token 注入补齐**：`/v3/config` 目录探测与桌面端报告 / 外观 / 专家列表 / 专家对话等手工拼头请求补注入 `X-Device-Token`（此前只有走公共头族的请求才带）。
+- **按号推送过期不再静默回退**：启用过按号推送后，条目全部过期或被单号清除不会回退到全局推送 / 静态令牌（避免多号突然共用同一设备令牌）；`DELETE /panel/api/device_token?all=1` 清空全部推送可退出按号模式。状态新增 `last_push_at` / `earliest_push_expiry` / `note`，按号状态带 `updated_at` / `expires_at`。
+- **外部供给脚本与文档**：`generate.cjs` 参数解析支持 `--api-key` / `--timeout-ms`，兼容没有 `index.cjs` 的 SDK 目录（`build/Release/turing_sdk.node`），新增 `--help` 与 `WB_TURING_CHANNEL/PRODUCT/VERSION` 环境变量；README 补 wineserver 管道阻塞与登录链路说明。
 
 ### 新增
 
-- **`auto:` 自动选域前缀（`auto_realm.enabled`，默认关闭）**：某域生效倍率为 0（免费）而另一域非 0 时优先使用免费域；其余情况（倍率相等、两边都非 0 或两边都免费）不区分 cn/global，按既有池选号逻辑合并选号（会话粘性、快过期积分优先、成本分层）；合并池默认加权随机，可用 `pool.strategy.merged` 设为 `round_robin` / `sequential_exhaust`。选中账号所在域即出站域，记账倍率与 effort 映射按实际账号域计算。`/v1/capacity?model=auto:<模型>` 额外返回 `auto_realm`（首选免费域，或合并模式时 `merged`）/ `auto_mode`（`free` / `merged`）/ `auto_accounts`。开启方式：在配置文件中设 `auto_realm.enabled: true`；`auto:` 为请求级模型名前缀，不进入 `/v1/models` 列表（模型目录中若本身存在名为 `auto` 的模型，对应写法为 `auto:auto`）。注意 `auto:` 不保证会话粘性与前缀缓存连续性：同一会话优先复用已绑定号，绑定号不可用时换号可能跨域，跨域换号会导致前缀缓存重算。
+- **`auto:` 自动选域前缀（`auto_realm.enabled`，默认关闭）**：某域生效倍率为 0（免费）而另一域非 0 时优先使用免费域；其余情况（倍率相等、两边都非 0 或两边都免费）不区分 cn/global，按既有池选号逻辑合并选号（会话粘性、快过期积分优先、成本分层）。新会话落免费域、老会话已有绑定保留；选中账号所在域即出站域，记账倍率与 effort 映射按实际账号域计算。`/v1/capacity?model=auto:<模型>` 额外返回 `auto_realm`（首选免费域，或合并模式时 `merged`）/ `auto_mode`（`free` / `merged`）/ `auto_accounts`。开启方式：在配置文件中设 `auto_realm.enabled: true`（需重启）；`auto:` 为请求级模型名前缀，不进入 `/v1/models` 列表（模型目录中若本身存在名为 `auto` 的模型，对应写法为 `auto:auto`）。注意 `auto:` 不保证会话粘性与前缀缓存连续性：同一会话优先复用已绑定号，绑定号不可用时换号可能跨域，跨域换号会导致前缀缓存重算。
+- **合并池调度策略可配**：`pool.strategy.merged`（默认 `weighted_random`，可设 `round_robin` / `sequential_exhaust`），`auto:` 合并模式与未指定域的选号按它执行；面板配置页、README 同步。
+- **设备令牌长度上限可配**：`upstream.device_token_max_len`（默认 65536，可调 1024–131072，环境变量 `WB2A_DEVICE_TOKEN_MAX_LEN`）；文件 / 目录 / 推送 / 登录链路统一按该上限校验，面板配置页同步入口。
+
+### 镜像
+
+- `ghcr.io/jin66god/workbuddy2api:latest`
 
 ## v1.30.5
 
