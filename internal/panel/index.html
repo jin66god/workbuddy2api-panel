@@ -1195,6 +1195,9 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
                 <label class="fld"><span class="lb">按 token 年龄续期（小时，0 = 关闭）</span>
                   <input type="number" min="0" name="keepalive_aged_hours" placeholder="0 = 关闭，24 = 每天一次">
                   <span class="hint">开启后（如 24）每天日间排程还会给 AT 签发已满该小时数、或 refresh token 距到期不足 10 天的账号续期；两次按年龄续期之间至少间隔 5 分钟错峰。默认 0 关闭</span></label>
+                <label class="fld"><span class="lb">保活账号间大间隔（Go 时长，如 3m/5m）</span>
+                  <input name="keepalive_account_delay" placeholder="0 = 沿用通用账号间隔">
+                  <span class="hint">大号池可设为 3m–5m，让保活账号之间按该间隔 + 随机抖动错开续期，并脱离整点槽位异步执行，不阻塞后续定时任务；0 沿用通用账号间隔</span></label>
               </div>
             </div>
             <div class="hr"></div>

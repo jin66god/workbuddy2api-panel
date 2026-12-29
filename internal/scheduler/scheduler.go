@@ -49,6 +49,9 @@ type Config struct {
 	TaskKindStagger   time.Duration
 	TaskAccountDelay  time.Duration
 	TaskAccountJitter time.Duration
+	// KeepaliveAccountDelay 保活专用账号间大间隔（0 = 沿用 TaskAccountDelay）；
+	// >0 时保活按该基础间隔 + TaskAccountJitter 错开，且脱离整点槽位异步执行。
+	KeepaliveAccountDelay time.Duration
 
 	// KeepaliveRefreshWindow 周期保活的临期窗口：排程到点的 token 保活只刷新
 	// NeedsRefresh(window) 为真的账号（剩余有效期 <= window，或已过期/无 expiry），
@@ -160,6 +163,10 @@ type Scheduler struct {
 	taskKindStagger   atomic.Int64
 	taskAccountDelay  atomic.Int64
 	taskAccountJitter atomic.Int64
+	// keepaliveAccountDelay 保活专用账号间大间隔（0 = 沿用 task_account_delay）。
+	keepaliveAccountDelay atomic.Int64
+	// keepaliveRunning 保活异步执行时的防重入标记（上一轮未结束则跳过本次触发）。
+	keepaliveRunning atomic.Bool
 }
 
 // New 构建。
@@ -191,6 +198,7 @@ func New(cfg Config) *Scheduler {
 		rearmLiveness: make(chan struct{}, 1),
 	}
 	s.SetTaskPacing(cfg.TaskSlotJitter, cfg.TaskKindStagger, cfg.TaskAccountDelay, cfg.TaskAccountJitter)
+	s.SetKeepaliveAccountDelay(cfg.KeepaliveAccountDelay)
 	return s
 }
 
@@ -225,6 +233,30 @@ func jitterCap(cap time.Duration) time.Duration {
 		return 0
 	}
 	return time.Duration(time.Now().UnixNano() % int64(cap))
+}
+
+// SetKeepaliveAccountDelay 热更新保活专用账号间大间隔（负值按 0 处理）。
+func (s *Scheduler) SetKeepaliveAccountDelay(d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
+	s.keepaliveAccountDelay.Store(int64(d))
+}
+
+func (s *Scheduler) keepaliveAccountDelayDur() time.Duration {
+	return time.Duration(s.keepaliveAccountDelay.Load())
+}
+
+// keepaliveAccountPacingDelay 保活账号间等待：配了专用大间隔就用它（+ jitter），
+// 否则沿用通用账号间隔。
+func (s *Scheduler) keepaliveAccountPacingDelay() time.Duration {
+	if d := s.keepaliveAccountDelayDur(); d > 0 {
+		if j := s.taskAccountJitterDur(); j > 0 {
+			d += jitterCap(j)
+		}
+		return d
+	}
+	return s.accountPacingDelay()
 }
 
 // accountPacingDelay 账号间等待：基础间隔 + [0, jitter) 随机附加。
@@ -628,6 +660,19 @@ func (s *Scheduler) dispatch(ctx context.Context, k taskKind, spread bool) {
 	case taskActivity:
 		s.runActivityCtx(ctx, spread)
 	case taskKeepalive:
+		// 配了保活专用大间隔（如 3m–5m）时脱离整点槽位异步执行，避免多账号慢速续期
+		// 阻塞同槽位的夜猫子 / 成长任务；同一时刻仅允许一轮保活运行。
+		if s.keepaliveAccountDelayDur() > 0 {
+			if !s.keepaliveRunning.CompareAndSwap(false, true) {
+				log.Printf("keepalive: 上一轮保活仍在运行，跳过本次整点触发")
+				return
+			}
+			go func() {
+				defer s.keepaliveRunning.Store(false)
+				s.runKeepalive(spread, true)
+			}()
+			return
+		}
 		s.runKeepalive(spread, true)
 	case taskBlackcat:
 		s.runBlackcat(spread)
@@ -920,7 +965,7 @@ func (s *Scheduler) runKeepalive(spread, selective bool) {
 	for i, st := range list {
 		plan.wait(st.UID)
 		if i > 0 {
-			if d := s.accountPacingDelay(); d > 0 {
+			if d := s.keepaliveAccountPacingDelay(); d > 0 {
 				time.Sleep(d)
 			}
 		}

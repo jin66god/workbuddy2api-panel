@@ -121,6 +121,10 @@ type Config struct {
 		TaskKindStagger   string `json:"task_kind_stagger"`
 		TaskAccountDelay  string `json:"task_account_delay"`
 		TaskAccountJitter string `json:"task_account_jitter"`
+		// KeepaliveAccountDelay 保活专用账号间大间隔（Go 时长，如 "3m"/"5m"）："0" 沿用
+		// task_account_delay；>0 时保活账号间按该基础间隔 + task_account_jitter 错开，
+		// 并脱离整点槽位异步执行，不阻塞后续定时任务（同一时刻仅允许一轮保活）。
+		KeepaliveAccountDelay string `json:"keepalive_account_delay"`
 		// CheckinEnabled/TravelEnabled/ActivityEnabled/KeepaliveEnabled/BlackcatEnabled 显式禁用开关（缺省 true）。
 		//
 		// 为什么用独立 bool 而不是空数组/哨兵值表意"禁用"：
@@ -372,6 +376,8 @@ type Config struct {
 	TaskKindStaggerDur   time.Duration `json:"-"`
 	TaskAccountDelayDur  time.Duration `json:"-"`
 	TaskAccountJitterDur time.Duration `json:"-"`
+	// KeepaliveAccountDelayDur 保活专用账号间大间隔（0 = 沿用 task_account_delay）。
+	KeepaliveAccountDelayDur time.Duration `json:"-"`
 	// CostExploreIntervalDur 解析后的 costTier 探索窗口（issue #136）；0 = 关停。
 	CostExploreIntervalDur time.Duration `json:"-"`
 	// BalanceWindowDur 解析后的窗口用量调度窗口；0 = 关停。
@@ -423,6 +429,7 @@ func Default() *Config {
 	c.Schedule.TaskKindStagger = "10s"
 	c.Schedule.TaskAccountDelay = "2s"
 	c.Schedule.TaskAccountJitter = "3s"
+	c.Schedule.KeepaliveAccountDelay = "0"
 	c.Schedule.BlackcatHours = []int{23}
 	c.Schedule.GrowthHours = []int{1}
 	// 分钟级周期任务的人味化抖动默认 ±15%：余额刷新（5 分钟基准）落在 255~345s、
@@ -877,6 +884,7 @@ func (c *Config) normalize() error {
 		{"schedule.task_kind_stagger", "10s", &c.Schedule.TaskKindStagger, &c.TaskKindStaggerDur},
 		{"schedule.task_account_delay", "2s", &c.Schedule.TaskAccountDelay, &c.TaskAccountDelayDur},
 		{"schedule.task_account_jitter", "3s", &c.Schedule.TaskAccountJitter, &c.TaskAccountJitterDur},
+		{"schedule.keepalive_account_delay", "0", &c.Schedule.KeepaliveAccountDelay, &c.KeepaliveAccountDelayDur},
 	} {
 		v := strings.TrimSpace(*item.raw)
 		if v == "" {

@@ -1463,6 +1463,7 @@ const CFG_MAP = {
   keepalive_hours: ['schedule', 'keepalive_hours'], keepalive_enabled: ['schedule', 'keepalive_enabled'],
   keepalive_refresh_window: ['schedule', 'keepalive_refresh_window'],
   keepalive_aged_hours: ['schedule', 'keepalive_aged_hours'],
+  keepalive_account_delay: ['schedule', 'keepalive_account_delay'],
   balance_refresh_enabled: ['schedule', 'balance_refresh_enabled'], balance_refresh_minutes: ['schedule', 'balance_refresh_minutes'],
   task_sweep_enabled: ['schedule', 'task_sweep_enabled'], task_sweep_minutes: ['schedule', 'task_sweep_minutes'],
   liveness_enabled: ['schedule', 'liveness_enabled'], liveness_minutes: ['schedule', 'liveness_minutes'],

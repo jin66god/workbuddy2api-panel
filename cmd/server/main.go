@@ -239,6 +239,7 @@ func main() {
 		TaskKindStagger:            cfg.TaskKindStaggerDur,
 		TaskAccountDelay:           cfg.TaskAccountDelayDur,
 		TaskAccountJitter:          cfg.TaskAccountJitterDur,
+		KeepaliveAccountDelay:      cfg.KeepaliveAccountDelayDur,
 		// 快过期积分优先消耗：签到/余额刷新按此窗口分桶（issue:积分过期）。
 		ExpiringSoonWindow: cfg.ExpiringSoonDur,
 		CheckinDisabled:    !cfg.Schedule.CheckinEnabled,
@@ -653,6 +654,7 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 	sch.SetKeepaliveRefreshWindow(newCfg.KeepaliveRefreshWindowDur)
 	sch.SetKeepaliveAged(time.Duration(newCfg.Schedule.KeepaliveAgedHours) * time.Hour)
 	sch.SetTaskPacing(newCfg.TaskSlotJitterDur, newCfg.TaskKindStaggerDur, newCfg.TaskAccountDelayDur, newCfg.TaskAccountJitterDur)
+	sch.SetKeepaliveAccountDelay(newCfg.KeepaliveAccountDelayDur)
 	sch.Reconfigure(
 		newCfg.Schedule.CheckinHours, newCfg.Schedule.TravelHours,
 		newCfg.Schedule.ActivityHours, newCfg.Schedule.KeepaliveHours, newCfg.Schedule.BlackcatHours,
