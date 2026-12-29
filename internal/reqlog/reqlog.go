@@ -90,6 +90,8 @@ type Event struct {
 	CacheMissTokens int64  `json:"cache_miss_tokens,omitempty"`
 	ClientIP        string `json:"client_ip,omitempty"`
 	UserAgent       string `json:"user_agent,omitempty"`
+	// Error 失败根因（传输层错误 / 空正文上游错误 / 末端分类），脱敏后单行落盘，便于面板直接定位。
+	Error string `json:"error,omitempty"`
 	// Context 本轮请求的会话上下文（system + messages，或出图/embedding 的 prompt），
 	// 由 logging.request_archive_context 决定是否填充（缺省关，空则省略）。
 	// 这是用户数据：默认不开，开了等于把提示词落到 state 目录的归档文件里。

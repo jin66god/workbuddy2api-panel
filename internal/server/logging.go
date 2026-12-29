@@ -83,6 +83,8 @@ type chatStat struct {
 	// 关闭，或非 chat 路径），展示层一律以 "-" 兜底。
 	clientIP  string
 	userAgent string
+	// errMsg 失败根因（单行、已脱敏），写入请求记录的 error 字段。
+	errMsg string
 
 	// 思考档位：effortReq = 客户端原始请求档，effortEff = 网关归一化后实际出站档
 	// （issue #43）。两者不同时流水行显示 effort=max->high，相同只显示一个值，
@@ -609,6 +611,7 @@ func (t *requestTrace) event(status int) reqlog.Event {
 		e.HasCredit = s.hasCredit
 		e.CacheHitTokens = s.cacheHit
 		e.CacheMissTokens = s.cacheMiss
+		e.Error = s.errMsg
 	}
 	e.ClientIP = t.clientIP
 	e.UserAgent = t.userAgent

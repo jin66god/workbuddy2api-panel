@@ -2462,9 +2462,25 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if noPickFailed {
 		h.logNoSelectable(realm, bareModel, status, code, noPick)
 	}
+	st.errMsg = terminalErrorText(lastErr, code)
 	writeOpenAIErrorHint(w, status, code, msg, hint)
 	st.status = status
 	st.outcome = reqlog.OutcomeHTTPError
+}
+
+// terminalErrorText 把轮转耗尽的末端错误整理成请求记录的一行根因（截断 + 压单行）。
+func terminalErrorText(err error, code string) string {
+	if err == nil {
+		return code
+	}
+	var ue *upstream.Error
+	if errors.As(err, &ue) {
+		if strings.TrimSpace(ue.Msg) == "" {
+			return fmt.Sprintf("upstream %s (http %d, empty body)", ue.Kind, ue.Status)
+		}
+		return logfmt.TruncateOneLine(ue.Msg, 300)
+	}
+	return logfmt.TruncateOneLine(err.Error(), 300)
 }
 
 // tokensPerSecond 计算吐字速率（token/s），返回 (速率, 是否有意义)。
