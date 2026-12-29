@@ -14,6 +14,7 @@
 package upstream
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -150,6 +151,15 @@ func readTrimmedFile(path string, maxLen int) (string, error) {
 		return "", err
 	}
 	tok := strings.TrimSpace(string(raw))
+	// 兼容 JSON 形态 {"token":"v3:..."}：不解析会把整段 JSON 当成 token 发出去。
+	if strings.HasPrefix(tok, "{") {
+		var obj struct {
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal([]byte(tok), &obj); err == nil && strings.TrimSpace(obj.Token) != "" {
+			tok = strings.TrimSpace(obj.Token)
+		}
+	}
 	if len(tok) > maxLen {
 		return "", errDeviceTokenTooLarge
 	}

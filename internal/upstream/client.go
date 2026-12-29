@@ -3239,5 +3239,5 @@ func IsAlreadyCheckin(err error) bool {
 }
 
 func truncate(s string, n int) string {
-	return logfmt.Truncate(s, n)
+	return logfmt.TruncateOneLine(s, n)
 }

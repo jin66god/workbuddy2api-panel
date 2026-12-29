@@ -51,6 +51,7 @@ func (s *Scheduler) RunTravelNow() { s.runTravel(false) }
 func (s *Scheduler) runTravel(spread bool) {
 	first := true
 	list := s.cfg.Pool.List()
+	shufflePoolList(list)
 	var plan *spreadPlan
 	if spread {
 		uids := make([]string, 0, len(list))

@@ -20,7 +20,7 @@ import (
 type LivenessFunc func(ctx context.Context, uid, model string, scheduled bool) (pool.LivenessResult, string, error)
 
 // livenessAllConcurrency 全部测活同时测几个号。定时测活一个一个来，要测的号本来就少。
-const livenessAllConcurrency = 2
+const livenessAllConcurrency = 1
 
 var (
 	// ErrLivenessBusy 已有一批测活在跑（全部测活或定时测活）。
@@ -110,6 +110,7 @@ func (s *Scheduler) runLivenessScheduled(ctx context.Context) {
 // runLiveness 按并发上限测完 uids，前后各记一行任务日志（kind 写是哪种测活）。
 // conc<=1 时账号之间按任务节流等待（人工/定时批次都是如此）。
 func (s *Scheduler) runLiveness(ctx context.Context, fn LivenessFunc, uids []string, conc int, kind string, scheduled bool) {
+	shuffleStrings(uids)
 	log.Printf("liveness %s开始：%d 个号", kind, len(uids))
 	var ok, bad atomic.Int32
 	sem := make(chan struct{}, conc)

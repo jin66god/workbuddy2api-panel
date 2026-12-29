@@ -27,6 +27,7 @@ func (s *Scheduler) runBlackcat(spread bool) {
 		return
 	}
 	list := capByCredits(s.cfg.Pool.List(), s.NightAccountCap())
+	shufflePoolList(list)
 	var plan *spreadPlan
 	if spread {
 		uids := make([]string, 0, len(list))

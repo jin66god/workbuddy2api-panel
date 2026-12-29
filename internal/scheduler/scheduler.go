@@ -689,6 +689,7 @@ func (s *Scheduler) runCheckin(ctx context.Context, spread bool) {
 	expiringSoon := s.ExpiringSoonWindow()
 	includeDisabled := s.includeDisabledInTasks()
 	list := s.cfg.Pool.List()
+	shufflePoolList(list)
 	// retryUIDs 本轮「瞬时失败」的账号：本批跑完后按 checkinRetryDelays 后台补签。
 	// 上游对签到偶发返回 500 + code 10001「签到失败，请稍后重试」，而 DailyCheckin 的
 	// 内联重试只有 2s/4s——覆盖不了分钟级沉降，此前只能等下一轮排程（12 小时后），
@@ -814,6 +815,7 @@ func (s *Scheduler) runActivityCtx(ctx context.Context, spread bool) {
 	first := true
 	includeDisabled := s.includeDisabledInTasks()
 	list := s.cfg.Pool.List()
+	shufflePoolList(list)
 	var plan *spreadPlan
 	if spread {
 		uids := make([]string, 0, len(list))
@@ -904,6 +906,7 @@ func (s *Scheduler) runKeepalive(spread, selective bool) {
 	includeDisabled := s.includeDisabledInTasks()
 	var lastAgedRenew time.Time
 	list := s.cfg.Pool.List()
+	shufflePoolList(list)
 	var plan *spreadPlan
 	if spread {
 		uids := make([]string, 0, len(list))
@@ -911,6 +914,7 @@ func (s *Scheduler) runKeepalive(spread, selective bool) {
 			uids = append(uids, st.UID)
 		}
 		plan = s.planSpread(taskKeepalive, uids)
+
 	}
 	list = plan.order(list)
 	for i, st := range list {
@@ -1017,7 +1021,9 @@ func (s *Scheduler) runBalanceRefresh(staggered bool) {
 	if staggered {
 		stagger = spreadIntervalStagger(time.Duration(s.balanceInterval.Load()), s.periodicJitterFor(false))
 	}
-	for _, st := range s.cfg.Pool.List() {
+	list := s.cfg.Pool.List()
+	shufflePoolList(list)
+	for _, st := range list {
 		if st.Disabled && !includeDisabled {
 			continue
 		}

@@ -306,6 +306,10 @@ func (c *Client) billingUA(a *auth.Auth) string {
 
 // injectDeviceToken 在 req 注入 X-Device-Token 头（仅当取到非空 token）。
 func (c *Client) injectDeviceToken(req *http.Request, a *auth.Auth) {
+	// 已知企业 / iOA 账号按官方客户端口径不发送 X-Device-Token（登录与刷新链路同）。
+	if a != nil && a.IsEnterprise() {
+		return
+	}
 	if tok := c.resolveDeviceToken(a); tok != "" {
 		req.Header.Set("X-Device-Token", tok)
 	}

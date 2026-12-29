@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"strings"
@@ -32,6 +33,11 @@ const (
 	// livenessReplyMax 回给面板的上游回复最多多少字节。
 	livenessReplyMax = 2000
 )
+
+// livenessPrompts 测活使用的简短日常探活句，避免批量或多次测活连续发出逐字节相同的报文。
+var livenessPrompts = []string{"hi", "hello", "你好", "在吗", "请回复ok", "1+1=?"}
+
+func pickLivenessPrompt() string { return livenessPrompts[rand.IntN(len(livenessPrompts))] }
 
 // livenessKey 测活请求的 context 键，值是钉死的号的 UID。
 type livenessKey struct{}
@@ -71,7 +77,7 @@ func (h *Handler) testModel(ctx context.Context, a *auth.Auth, before pool.Statu
 		"model":      name,
 		"stream":     true,
 		"max_tokens": livenessMaxTokens,
-		"messages":   []map[string]string{{"role": "user", "content": "hi"}},
+		"messages":   []map[string]string{{"role": "user", "content": pickLivenessPrompt()}},
 	})
 	tr := &requestTrace{id: reqlog.NewRequestID(), start: time.Now(), path: livenessPath}
 	ctx = context.WithValue(context.WithValue(ctx, requestTraceKey{}, tr), livenessKey{}, uid)
