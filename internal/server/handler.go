@@ -190,6 +190,10 @@ type Handler struct {
 	// restrict 上游封号潮的按域暂停闸门（restrict.go）：短窗内多个不同账号被
 	// 11140 限制 → 暂停该域派发，避免轮转把剩余健康号逐个撞死。
 	restrict restrictionGate
+	// sessionDead 短窗连续多号 12153 止损熔断门（session_dead_gate.go）：按 realm
+	// 独立计数，60s 内同域连掉 2 个不同号即暂停该域派发 2 分钟，防止换号轮转与
+	// 客户端重试把整池健康号逐个送死。进程内状态、重启清零。
+	sessionDead sessionDeadGate
 	// cacheAff 会话级缓存亲和（cache_affinity.go）：粘性解绑后优先回到缓存还热着
 	// 的那个号，避免几十万 token 前缀重算。仅在无粘性绑定时提供候选。
 	cacheAff *cacheAffinity
@@ -1466,6 +1470,17 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 
+		// 12153 止损熔断门：同域刚连续多个号被吊销时，拿到号也不发请求（换号只会
+		// 把剩余健康号逐个送去撞同一堵墙）。fail 释放租约，带 Retry-After 让客户端稍后重试。
+		if until, paused := h.sessionDead.paused(acct.Realm()); paused {
+			fail(acct.UID)
+			st.status = http.StatusServiceUnavailable
+			w.Header().Set("Retry-After", fmt.Sprintf("%d", sessionDeadRetryAfter(until)))
+			lastErr = fmt.Errorf("%w (realm=%s until=%s)", errSessionDeadCircuit, acct.Realm(), until.Format(time.RFC3339))
+			log.Printf("WARN: [server] 12153 circuit open realm=%q until=%s, fail fast", acct.Realm(), until.Format(time.RFC3339))
+			break
+		}
+
 		// token 临近过期 → 先 refresh（失败冷却换号）
 		if acct.NeedsRefresh(h.cfg.RefreshSkew) {
 			if err := h.cfg.Upstream.RefreshToken(acct); err != nil {
@@ -1480,7 +1495,15 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				} else {
 					lastErr = err
 					if errors.As(err, &ue) && ue.Kind == upstream.ErrSessionDead {
+						wasDisabled := h.accountDisabled(acct.UID)
 						h.cfg.Pool.DisableAuth(acct, "refresh session dead")
+						if active, until := h.sessionDead.note(acct.Realm(), acct.UID, wasDisabled); active {
+							fail(acct.UID)
+							st.status = http.StatusServiceUnavailable
+							w.Header().Set("Retry-After", fmt.Sprintf("%d", sessionDeadRetryAfter(until)))
+							lastErr = fmt.Errorf("%w (realm=%s until=%s)", errSessionDeadCircuit, acct.Realm(), until.Format(time.RFC3339))
+							break
+						}
 					} else {
 						h.cfg.Pool.NoteError(acct.UID)
 					}
@@ -1931,10 +1954,18 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 						if acct.RefreshTokenValue() == "" || refreshFailureIsVerdict(rerr) {
 							// 明确判词 = 凭证已被上游拒绝：立即退出选号（不等 3 次阈值），
 							// 否则死号还会被派单直到阈值到。
+							wasDisabled := h.accountDisabled(acct.UID)
 							h.cfg.Pool.MarkAuthRejectedAuth(acct)
 							if h.cfg.Pool.NoteSessionDeadAuth(acct) {
 								log.Printf("WARN: [server] 账号 %s 连续 %d 次 token 失效 → 禁用（需重新登录）",
 									logfmt.Label(acct.UID, acct.Nickname), pool.SessionDeadThreshold())
+							}
+							if active, until := h.sessionDead.note(acct.Realm(), acct.UID, wasDisabled); active {
+								fail(acct.UID)
+								st.status = http.StatusServiceUnavailable
+								w.Header().Set("Retry-After", fmt.Sprintf("%d", sessionDeadRetryAfter(until)))
+								lastErr = fmt.Errorf("%w (realm=%s until=%s)", errSessionDeadCircuit, acct.Realm(), until.Format(time.RFC3339))
+								break
 							}
 						} else {
 							// 用有界软冷却而非固定 60s：防「chat 恒 401 但 refresh 恒成功」
@@ -1969,6 +2000,14 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			lastErr = &upstream.Error{Kind: kind, Status: status, Msg: string(respBody), RetryAfter: uerr.RetryAfter}
 			h.applyErrorPolicyFor(acct, acct.UID, kind, string(respBody), bareModel, uerr)
 			fail(acct.UID)
+			// 12153 止损熔断门：这一跳刚触发/命中熔断（applyErrorPolicyFor 里已记账），
+			// 立即终止轮转，不再把同域剩余健康号逐个送去撞同一堵墙。
+			if until, paused := h.sessionDead.paused(acct.Realm()); paused {
+				st.status = http.StatusServiceUnavailable
+				w.Header().Set("Retry-After", fmt.Sprintf("%d", sessionDeadRetryAfter(until)))
+				lastErr = fmt.Errorf("%w (realm=%s until=%s)", errSessionDeadCircuit, acct.Realm(), until.Format(time.RFC3339))
+				break
+			}
 			// WAF IP 级 fail-fast（优先于 rotateBackoff 退避——IP 级拦截时退避无意义）：
 			// 该次 WAF 403 喂入 IP 级状态机，若激活（短窗多号命中，IP 被拦而非账号）
 			// 则立即终止轮转——继续换号只会把请求放大 MaxRotate 倍打同一出口 IP，
@@ -2055,6 +2094,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					st.outcome = reqlog.OutcomeInterrupted
 					st.phase = phaseStreaming // 上游帧已开始透传，客户端中途离开
 					h.cfg.Pool.NoteSuccess(acct.UID)
+					h.sessionDead.clear(acct.Realm(), logfmt.Label(acct.UID, acct.Nickname))
 					h.cfg.Pool.BlockModelClear(acct.UID, bareModel)
 					if bindKey != "" && h.cfg.Session != nil {
 						h.cfg.Session.Bind(bindKey, acct.UID)
@@ -2086,6 +2126,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				// 真成功：这一跳读完且上游没有报错，才记成功并让粘性跟上。
 				st.outcome = reqlog.OutcomeSuccess
 				h.cfg.Pool.NoteSuccess(acct.UID)
+				h.sessionDead.clear(acct.Realm(), logfmt.Label(acct.UID, acct.Nickname))
 				// 11102 负缓存清命：该账号该模型实测成功，立即解除避让（不必等 TTL 到期）。
 				// BlockModelClear 按 "11102" reason 前缀识别，只清 11102 条目、不碰 6004 独立冷却。
 				h.cfg.Pool.BlockModelClear(acct.UID, bareModel)
@@ -2232,6 +2273,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		st.toks = completionTokens(resp)
 		// 非流式同理：聚合成功（无 error 帧、非空流）才算这一跳成功，事后才记成功/绑粘性。
 		h.cfg.Pool.NoteSuccess(acct.UID)
+		h.sessionDead.clear(acct.Realm(), logfmt.Label(acct.UID, acct.Nickname))
 		h.cfg.Pool.BlockModelClear(acct.UID, bareModel)
 		if bindKey != "" && h.cfg.Session != nil {
 			h.cfg.Session.Bind(bindKey, acct.UID)
@@ -2278,6 +2320,12 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusServiceUnavailable
 		code = "upstream_restriction_wave"
 		msg = "upstream is restricting accounts in batches; dispatch paused for this realm, please retry later"
+	}
+	// 12153 止损熔断：不是池子耗尽，而是上游刚连续吊销多个会话、网关主动刹车。
+	if errors.Is(lastErr, errSessionDeadCircuit) {
+		status = http.StatusServiceUnavailable
+		code = sessionDeadCircuitCode
+		msg = "multiple accounts just had their sessions revoked by upstream (12153); dispatch paused for this realm to protect healthy accounts, please retry later"
 	}
 	// gateway_hint（末端透传）：上游错误按 Kind + 原文 + 请求形态判定；本地调度类
 	// 错误（无上游原文）走 noHealthyHint —— 裸名落错域时改写成带前缀的指引。
@@ -2716,11 +2764,18 @@ func (h *Handler) applyErrorPolicyFor(acct *auth.Auth, uid string, kind upstream
 				logfmt.Label(uid, ""), pool.SessionDeadThreshold())
 		}
 	case upstream.ErrSessionDead:
+		wasDisabled := false
+		if st, ok := h.cfg.Pool.Status(uid); ok {
+			wasDisabled = st.Disabled
+		}
+		realm := ""
 		if acct != nil {
+			realm = acct.Realm()
 			h.cfg.Pool.DisableAuth(acct, "12153 session dead")
 		} else {
 			h.cfg.Pool.Disable(uid, "12153 session dead")
 		}
+		h.sessionDead.note(realm, uid, wasDisabled)
 	case upstream.ErrSessionUncertain:
 		// 12153 但文案未给出 invalid_grant/revoked：不确定失败，不罚号、不计 session dead；
 		// Client 侧已按 1→2→4…退避，连续 6 次才升级为 ErrSessionDead。

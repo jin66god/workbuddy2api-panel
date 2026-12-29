@@ -12,6 +12,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -75,6 +76,13 @@ func (h *Handler) runSearch(ctx context.Context, query string, maxResults int, m
 			}
 			continue
 		}
+		// 12153 止损熔断门：同域刚连续多个号被吊销时直接 503，不再把剩余健康号送去撞墙。
+		if until, paused := h.sessionDead.paused(acct.Realm()); paused {
+			h.cfg.Pool.Release(acct.UID)
+			lastStatus = http.StatusServiceUnavailable
+			lastErr = fmt.Errorf("%w (realm=%s until=%s)", errSessionDeadCircuit, acct.Realm(), until.Format(time.RFC3339))
+			break
+		}
 		// token 临近过期先刷新：搜索与 chat 共用同一 accessToken，把过期 token
 		// 打到搜索端点会换回 401，被 applyErrorPolicy 当账号故障处置、误伤健康号。
 		if acct.NeedsRefresh(h.cfg.RefreshSkew) {
@@ -119,6 +127,7 @@ func (h *Handler) runSearch(ctx context.Context, query string, maxResults int, m
 		out, serr := h.cfg.Upstream.Search(ctx, acct, query, maxResults, meta.ForAccount(acct.UID))
 		h.cfg.Pool.Release(acct.UID)
 		if serr == nil {
+			h.sessionDead.clear(acct.Realm(), logfmt.Label(acct.UID, acct.Nickname))
 			return out, nil
 		}
 		lastErr = serr
