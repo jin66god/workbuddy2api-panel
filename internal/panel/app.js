@@ -1485,7 +1485,7 @@ const CFG_MAP = {
   cn_chat_base: ['cn', 'chat_base'], cn_billing_base: ['cn', 'billing_base'],
   global_chat_base: ['global', 'chat_base'], global_billing_base: ['global', 'billing_base'],
   device_token_file: ['upstream', 'device_token_file'], device_token_intl: ['upstream', 'device_token_intl'],
-  device_token_max_len: ['upstream', 'device_token_max_len'],
+  device_token_max_len: ['upstream', 'device_token_max_len'], device_token_max_age: ['upstream', 'device_token_max_age'],
   models_hidden: ['models', 'hidden'],
   account_spread_minutes: ['schedule', 'account_spread_minutes'],
   account_spread_min_gap_seconds: ['schedule', 'account_spread_min_gap_seconds'],

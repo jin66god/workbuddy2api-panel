@@ -1453,6 +1453,12 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
                 <span class="hint">默认 65536；真机令牌随装机软件清单增长（实测 1.2KB–30KB），可调大到 131072；保存即热生效</span></label>
               <div></div>
             </div>
+            <div class="row">
+              <label>设备令牌最大有效期
+                <input name="device_token_max_age" placeholder="0（关闭，如 5m）" title="v3 令牌外层签发时刻或文件/推送更新时间超过该值时停发 X-Device-Token（宁缺毋滥）；0 = 关闭">
+                <span class="hint">0 = 关闭；如填 5m：令牌签发或更新时间超过 5 分钟即停发，避免继续携带陈旧死票（保存即热生效）</span></label>
+              <div></div>
+            </div>
             <div class="hint" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px">
               <span id="dtStatus">设备令牌状态：加载中…</span>
               <button type="button" id="btnDtRefresh" class="xs">刷新状态</button>

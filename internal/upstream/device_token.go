@@ -14,6 +14,8 @@
 package upstream
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"os"
@@ -198,6 +200,97 @@ func readDeviceTokenSource(path, uid string, maxLen int) (tok string, isDir bool
 	return "", true
 }
 
+// parseDeviceTokenHeader 仅解析 v3:<base64>[#0#<sig>] 首段外层未加密前 9 字节（不涉及密钥或解密）：
+//   - 真实图灵 v3 令牌常以 # 分隔首段与后续签名块，解析前先截断首个 # 之前；
+//   - 首字节 0x00（在线态）：第 1..8 字节为大端 64 位 Unix 毫秒签发时间戳；
+//   - 首字节 0x01（离线降级态）：解码长度 >= 273 字节时标记 downgraded=true。
+func parseDeviceTokenHeader(tok string) (issuedAt time.Time, downgraded bool) {
+	if !strings.HasPrefix(tok, "v3:") {
+		return time.Time{}, false
+	}
+	payload, _, _ := strings.Cut(tok[3:], "#")
+	if len(payload) < 12 {
+		return time.Time{}, false
+	}
+	raw, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil || len(raw) < 9 {
+		return time.Time{}, false
+	}
+	switch raw[0] {
+	case 0x01:
+		return time.Time{}, len(raw) >= 273
+	case 0x00:
+		ms := int64(binary.BigEndian.Uint64(raw[1:9]))
+		if ms <= 0 {
+			return time.Time{}, false
+		}
+		return time.UnixMilli(ms), false
+	}
+	return time.Time{}, false
+}
+
+// deviceTokenStale 报告令牌是否超过 maxAge（maxAge<=0 关闭）。
+// 优先用 v3: 外层明文签发时刻；拿不到时退回动态来源更新时间（文件 mtime / 推送时刻）。
+func deviceTokenStale(tok string, updated, now time.Time, maxAge time.Duration) bool {
+	if maxAge <= 0 || tok == "" {
+		return false
+	}
+	if issued, _ := parseDeviceTokenHeader(tok); !issued.IsZero() {
+		return now.Sub(issued) > maxAge
+	}
+	if !updated.IsZero() {
+		return now.Sub(updated) > maxAge
+	}
+	return false
+}
+
+// deviceTokenSourceModTime 返回外部令牌来源（单文件或按号目录命中文件）的 mtime。
+func deviceTokenSourceModTime(path, uid string) time.Time {
+	if path == "" {
+		return time.Time{}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}
+	}
+	if !info.IsDir() {
+		return info.ModTime()
+	}
+	name := "default"
+	if uid != "" {
+		name = sanitizeDeviceTokenUID(uid)
+		if name == "" {
+			return time.Time{}
+		}
+	}
+	for _, cand := range []string{filepath.Join(path, name+".txt"), filepath.Join(path, name)} {
+		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+			return fi.ModTime()
+		}
+	}
+	return time.Time{}
+}
+
+// SetDeviceTokenMaxAge 设置外部设备令牌超期硬作废阈值（热生效；<=0 关闭）。
+func (c *Client) SetDeviceTokenMaxAge(d time.Duration) {
+	if c == nil {
+		return
+	}
+	c.dtCfgMu.Lock()
+	c.deviceTokenMaxAge = d
+	c.dtCfgMu.Unlock()
+}
+
+func (c *Client) deviceTokenMaxAgeValue() time.Duration {
+	if c == nil {
+		return 0
+	}
+	c.dtCfgMu.RLock()
+	d := c.deviceTokenMaxAge
+	c.dtCfgMu.RUnlock()
+	return d
+}
+
 // pushedDeviceToken 一条内存推送令牌（仅驻留进程内存，绝不落盘）。
 type pushedDeviceToken struct {
 	token     string
@@ -335,14 +428,22 @@ func (c *Client) resolveDeviceToken(a *auth.Auth) string {
 	if a != nil {
 		uid = a.UID
 	}
-	snap := c.snapshotPushed(uid, time.Now())
+	now := time.Now()
+	maxAge := c.deviceTokenMaxAgeValue()
+	snap := c.snapshotPushed(uid, now)
 	// 1) 按号推送
 	if snap.perUID != "" {
+		if deviceTokenStale(snap.perUID, snap.perUIDAt, now, maxAge) {
+			return "" // 超期硬作废：宁缺毋滥，不回落更旧来源
+		}
 		return snap.perUID
 	}
 	// 2) 外部文件 / 按号目录
 	if cfgFile != "" {
 		if tok, isDir := readDeviceTokenSource(cfgFile, uid, maxLen); tok != "" {
+			if deviceTokenStale(tok, deviceTokenSourceModTime(cfgFile, uid), now, maxAge) {
+				return ""
+			}
 			return tok
 		} else if isDir && uid != "" {
 			return "" // 目录模式缺号：严格不回退，避免跨号共用令牌
@@ -350,6 +451,9 @@ func (c *Client) resolveDeviceToken(a *auth.Auth) string {
 	}
 	// 3) 全局推送
 	if snap.global != "" {
+		if deviceTokenStale(snap.global, snap.globalAt, now, maxAge) {
+			return ""
+		}
 		return snap.global
 	}
 	// 按号推送生效且无全局推送：已知 uid 不回退静态兜底（防串用）。
@@ -358,9 +462,15 @@ func (c *Client) resolveDeviceToken(a *auth.Auth) string {
 	}
 	// 4) 账号凭证
 	if a != nil && a.DeviceToken != "" {
+		if deviceTokenStale(a.DeviceToken, time.Time{}, now, maxAge) {
+			return ""
+		}
 		return a.DeviceToken
 	}
 	// 5) 配置静态全局
+	if deviceTokenStale(cfgTok, time.Time{}, now, maxAge) {
+		return ""
+	}
 	return cfgTok
 }
 
@@ -377,14 +487,25 @@ func (c *Client) LoginDeviceTokenFor(uid string) string {
 		return ""
 	}
 	cfgTok, cfgFile, _, maxLen := c.deviceTokenConfig()
-	snap := c.snapshotPushed("", time.Now())
+	now := time.Now()
+	maxAge := c.deviceTokenMaxAgeValue()
+	snap := c.snapshotPushed("", now)
 	if cfgFile != "" {
 		if tok, _ := readDeviceTokenSource(cfgFile, uid, maxLen); tok != "" {
+			if deviceTokenStale(tok, deviceTokenSourceModTime(cfgFile, uid), now, maxAge) {
+				return ""
+			}
 			return tok
 		}
 	}
 	if snap.global != "" {
+		if deviceTokenStale(snap.global, snap.globalAt, now, maxAge) {
+			return ""
+		}
 		return snap.global
+	}
+	if deviceTokenStale(cfgTok, time.Time{}, now, maxAge) {
+		return ""
 	}
 	return cfgTok
 }

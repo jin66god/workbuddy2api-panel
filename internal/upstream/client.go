@@ -1095,6 +1095,10 @@ type Client struct {
 	// <=0 用默认 DeviceTokenMaxLen（65536）；上限 DeviceTokenMaxLenCap。
 	DeviceTokenLimit int
 
+	// deviceTokenMaxAge 外部设备令牌超期硬作废阈值（config upstream.device_token_max_age）。
+	// 0 = 关闭；>0 时 v3: 外层签发时刻或动态来源更新时间超期即停发（不回落更旧缓存）。
+	deviceTokenMaxAge time.Duration
+
 	// dtCfgMu 保护设备令牌配置字段，供面板保存配置热生效（与请求路径并发读写）。
 	dtCfgMu sync.RWMutex
 

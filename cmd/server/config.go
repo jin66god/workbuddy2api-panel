@@ -255,6 +255,11 @@ type Config struct {
 		// DeviceTokenMaxLen 设备令牌长度上限（字节）。0 = 默认 65536；可调大以容纳更长的真机令牌
 		// （真机 5.13.x 实测 1.2KB–30KB 随装机软件清单增长）；上限 131072（与推送请求体 128KiB 对齐）。
 		DeviceTokenMaxLen int `json:"device_token_max_len"`
+		// DeviceTokenMaxAge 外部设备令牌超期硬作废阈值（热生效）："0" 关闭；>0 时 v3: 外层签发时刻
+		// 或文件 mtime / 推送时刻超过该值即停发 X-Device-Token（宁缺毋滥，不回落更旧来源）。
+		DeviceTokenMaxAge string `json:"device_token_max_age"`
+		// DeviceTokenMaxAgeDur DeviceTokenMaxAge 解析后的时长（0 = 关闭）。
+		DeviceTokenMaxAgeDur time.Duration `json:"-"`
 		// PassthroughIP 是否透传客户端 IP 给上游（默认 false，反代安全边界）。
 		PassthroughIP bool `json:"passthrough_ip"`
 	} `json:"upstream"`
@@ -446,6 +451,7 @@ func Default() *Config {
 	c.Upstream.IdleTimeoutSeconds = 0
 	// DeviceTokenMaxLen 默认 65536（真机 5.13.2 实测约 28–38KB）；可配置见 normalize()。
 	c.Upstream.DeviceTokenMaxLen = 65536
+	c.Upstream.DeviceTokenMaxAge = "0"
 	// Global.Enabled 缺省 true（纯 CN 行为不变：CN 账号恒判 cn，global base 不被使用）；
 	// ChatBase/BillingBase 缺省空（回落内置默认）。
 	c.Global.Enabled = true
@@ -622,6 +628,9 @@ func applyEnv(c *Config) {
 		if n, err := strconv.Atoi(v); err == nil {
 			c.Upstream.DeviceTokenMaxLen = n
 		}
+	}
+	if v := os.Getenv("WB2A_DEVICE_TOKEN_MAX_AGE"); v != "" {
+		c.Upstream.DeviceTokenMaxAge = v
 	}
 	if v := os.Getenv("WB2A_PASSTHROUGH_IP"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
@@ -810,6 +819,15 @@ func (c *Config) normalize() error {
 	if c.Upstream.IdleTimeoutSeconds <= 0 {
 		c.Upstream.IdleTimeoutSeconds = 300
 	}
+	// 设备令牌超期硬作废阈值："0"/空 = 关闭；非法或负数报错。
+	if strings.TrimSpace(c.Upstream.DeviceTokenMaxAge) == "" {
+		c.Upstream.DeviceTokenMaxAge = "0"
+	}
+	dur, derr := time.ParseDuration(strings.TrimSpace(c.Upstream.DeviceTokenMaxAge))
+	if derr != nil || dur < 0 {
+		return fmt.Errorf("upstream.device_token_max_age 非法: %q", c.Upstream.DeviceTokenMaxAge)
+	}
+	c.Upstream.DeviceTokenMaxAgeDur = dur
 	// 设备令牌长度上限：0/负 = 默认 65536；超过上限（131072，与推送请求体 128KiB 对齐）钳到上限。
 	if c.Upstream.DeviceTokenMaxLen <= 0 {
 		c.Upstream.DeviceTokenMaxLen = 65536
