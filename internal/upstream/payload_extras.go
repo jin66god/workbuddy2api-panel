@@ -40,7 +40,9 @@ type harnessMetadataAgnt struct {
 }
 
 // injectClientExtras 在已解析的出站 body 上补三条客户端形态字段。
-func injectClientExtras(obj map[string]any, cliVersion, convKey, convReqID string) {
+// legacyCN=true 时（国内 5.3.8 老客户端形状）不补 extra_vars：5.3.8 的 CLI
+// 没有 harnessMetadata，extra_vars 只用于 growthEvent。
+func injectClientExtras(obj map[string]any, cliVersion, convKey, convReqID string, legacyCN bool) {
 	if obj == nil {
 		return
 	}
@@ -50,13 +52,15 @@ func injectClientExtras(obj map[string]any, cliVersion, convKey, convReqID strin
 	if _, has := obj["reasoning_summary"]; !has && reasoningRequested(obj) {
 		obj["reasoning_summary"] = "auto"
 	}
-	if _, has := obj["extra_vars"]; !has {
-		obj["extra_vars"] = buildClientExtraVars(obj, cliVersion, convKey, convReqID)
+	if !legacyCN {
+		if _, has := obj["extra_vars"]; !has {
+			obj["extra_vars"] = buildClientExtraVars(obj, cliVersion, convKey, convReqID)
+		}
 	}
 }
 
 // injectClientExtrasBody 对序列化后的 body 施加 injectClientExtras（缺字段才重写）。
-func injectClientExtrasBody(body []byte, cliVersion, convKey, convReqID string) []byte {
+func injectClientExtrasBody(body []byte, cliVersion, convKey, convReqID string, legacyCN bool) []byte {
 	if len(body) == 0 {
 		return body
 	}
@@ -67,10 +71,10 @@ func injectClientExtrasBody(body []byte, cliVersion, convKey, convReqID string) 
 	_, hasRet := probe["cache_retention"]
 	_, hasSum := probe["reasoning_summary"]
 	_, hasVars := probe["extra_vars"]
-	if hasRet && hasSum && hasVars {
+	if hasRet && hasSum && (hasVars || legacyCN) {
 		return body
 	}
-	injectClientExtras(probe, cliVersion, convKey, convReqID)
+	injectClientExtras(probe, cliVersion, convKey, convReqID, legacyCN)
 	out, err := json.Marshal(probe)
 	if err != nil {
 		return body

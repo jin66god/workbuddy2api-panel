@@ -249,6 +249,10 @@ type Config struct {
 		// ClientName 用量归属头取值（X-Product / X-IDE-Name / X-IDE-Type / X-IDE-Version）。
 		// 空 = 旧行为 X-Product="SaaS" 不设 X-IDE-*；配 "WorkBuddy" 则四头跟随。
 		ClientName string `json:"client_name"`
+		// CNLegacy 国内 5.3.8 老客户端形状（beta 对照开关，默认 false）：开启后 CN 出站
+		// 改用 5.3.8 形态（版本号 5.3.8、UA 单段 WorkBuddy/5.3.8、x-stainless 6.25.0），
+		// 不发 X-Device-Token 与 5.13.x 新增头。global 不受影响。
+		CNLegacy bool `json:"cn_legacy"`
 		// DeviceToken 设备令牌（X-Device-Token 头）静态全局兜底；空 = 不注入。
 		// 外部文件/目录、面板推送与每号 auth 文件的 device_token 见解析优先级说明。
 		DeviceToken string `json:"device_token"`

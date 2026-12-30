@@ -86,6 +86,7 @@
     "client_version": "",
     "cli_version": "",
     "client_name": "",
+    "cn_legacy": false,
     "device_token": "",
     "device_token_file": "",
     "device_token_intl": false,

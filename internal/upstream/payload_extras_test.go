@@ -14,7 +14,7 @@ func TestInjectClientExtras(t *testing.T) {
 		},
 		"reasoning_effort": "high",
 	}
-	injectClientExtras(obj, "2.185.0", "conv-1", "req-1")
+	injectClientExtras(obj, "2.185.0", "conv-1", "req-1", false)
 	if obj["cache_retention"] != "long" {
 		t.Fatalf("cache_retention=%v", obj["cache_retention"])
 	}
@@ -39,7 +39,7 @@ func TestInjectClientExtras(t *testing.T) {
 	}
 	// 同一会话稳定、已有键不覆盖
 	obj2 := map[string]any{"model": "m", "cache_retention": "short", "extra_vars": map[string]any{"x": 1}}
-	injectClientExtras(obj2, "2.185.0", "conv-1", "req-1")
+	injectClientExtras(obj2, "2.185.0", "conv-1", "req-1", false)
 	if obj2["cache_retention"] != "short" {
 		t.Fatal("已带 cache_retention 不应被覆盖")
 	}

@@ -23,6 +23,7 @@ import (
 	"github.com/linguo2625469/workbuddy2api-panel/internal/auth"
 	"github.com/linguo2625469/workbuddy2api-panel/internal/credithist"
 	"github.com/linguo2625469/workbuddy2api-panel/internal/livecfg"
+	"github.com/linguo2625469/workbuddy2api-panel/internal/loginsite"
 	"github.com/linguo2625469/workbuddy2api-panel/internal/panel"
 	"github.com/linguo2625469/workbuddy2api-panel/internal/pool"
 	"github.com/linguo2625469/workbuddy2api-panel/internal/redisstore"
@@ -36,7 +37,7 @@ import (
 )
 
 // appVersion 网关版本（fork 版：面板 + 任务体系），透出到 /panel/api/overview。
-const appVersion = "1.32.1-panel"
+const appVersion = "1.33.0-beta.1-panel"
 
 // insecureKeyWarning 空 api_key = 完全不鉴权（httpauth.VerifyBearer 对空 key 恒放
 // 行），样例占位符 test_key = 人尽皆知的弱密钥；叠加非回环监听（缺省 ":7863" 绑
@@ -197,6 +198,12 @@ func main() {
 	up.ClientVersion = cfg.Upstream.ClientVersion
 	up.CliVersion = cfg.Upstream.CliVersion
 	up.ClientName = cfg.Upstream.ClientName
+	// 国内 5.3.8 老客户端形状（beta 对照开关）：只影响 CN，global 不动。
+	up.LegacyCN = cfg.Upstream.CNLegacy
+	upstream.SetLegacyCN(cfg.Upstream.CNLegacy)
+	if cfg.Upstream.CNLegacy {
+		loginsite.ApplyLegacyCN()
+	}
 	up.SetDeviceTokenConfig(cfg.Upstream.DeviceToken, cfg.Upstream.DeviceTokenFile, cfg.Upstream.DeviceTokenIntl, cfg.Upstream.DeviceTokenMaxLen)
 	up.SetDeviceTokenMaxAge(cfg.Upstream.DeviceTokenMaxAgeDur)
 	up.PassthroughIP = cfg.Upstream.PassthroughIP

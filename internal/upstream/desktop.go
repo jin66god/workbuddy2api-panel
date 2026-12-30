@@ -57,6 +57,10 @@ const (
 	desktopVersionCN     = "5.13.2"
 	desktopCommitCN      = "396a5079cb16c7d9d49ab5d5883f41eebff8c92c"
 	desktopReleaseDateCN = int64(1797426483995)
+	// 国内 5.3.8 老客户端三元组（beta 对照开关）：取自 5.3.8 安装包 cli/product.json
+	// （genieVersion 5.3.8、commit e9991e2b…），releaseDate 取安装包构建时间。
+	legacyCNCommit      = "e9991e2be9dcafcce0fad23fc065dd91a7f3efed"
+	legacyCNReleaseDate = int64(1785401390000)
 	// global 三元组 2026-12-07 取自国际版 5.12.3 安装包 cli/product.json（genieVersion
 	// 5.12.3、commit 0c00400a…、date 2026-12-04T05:19:57.057Z）。旧值 5.11.7（525fde10… /
 	// 1795618165629）来自 2026-12-02 真机抓包，已过期。
@@ -70,6 +74,9 @@ func desktopTriple(a *auth.Auth) (ver, commit string, releaseDate int64) {
 	if a != nil && a.IsGlobal() {
 		return desktopVersionGlobal, desktopCommitGlobal, desktopReleaseDateGlobal
 	}
+	if legacyCNMode.Load() {
+		return legacyCNVersion, legacyCNCommit, legacyCNReleaseDate
+	}
 	return desktopVersionCN, desktopCommitCN, desktopReleaseDateCN
 }
 
@@ -78,6 +85,9 @@ func desktopTriple(a *auth.Auth) (ver, commit string, releaseDate int64) {
 //	CN 5.13.1    → `WorkBuddy/5.13.1 WorkBuddy/5.13.1 CLI/2.185.0`
 //	global 5.12.5 → `workbuddy-ai/5.12.5 workbuddy-ai/5.12.5 CLI/2.181.0`
 func (c *Client) desktopUAFor(a *auth.Auth) string {
+	if c.legacyCN(a) {
+		return "WorkBuddy/" + legacyCNVersion
+	}
 	ver, _, _ := desktopTriple(a)
 	brand := "WorkBuddy"
 	if a != nil && a.IsGlobal() {

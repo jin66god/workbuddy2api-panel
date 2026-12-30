@@ -48,7 +48,17 @@ const (
 	ClientVersionWorkBuddyGL  = "5.13.4"
 	ClientVersionBuiltinCLICN = "2.185.0"
 	ClientVersionBuiltinCLIGL = "2.185.0"
+	// LegacyCNVersion 国内 5.3.8 老客户端版本（beta 对照开关用）。
+	LegacyCNVersion = "5.3.8"
 )
+
+// ApplyLegacyCN 把国内登录站点切成 5.3.8 老客户端形态（beta 对照开关）：
+// 授权链接 version 与设备码端点 UA 都改成单段 WorkBuddy/5.3.8（5.3.8 没有内置 CLI 段）。
+// 只改国内 workbuddy 站点，不动 codebuddy-cn 与 intl。
+func ApplyLegacyCN() {
+	siteCN.Version = LegacyCNVersion
+	siteCN.UserAgent = "WorkBuddy/" + LegacyCNVersion
+}
 
 // 站点标识（对外 API 取值）。
 const (

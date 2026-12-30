@@ -1,3 +1,13 @@
+## v1.33.0-beta.1
+
+### 新增
+
+- **国内 5.3.8 老客户端形态开关**（`upstream.cn_legacy`，默认 `false`，重启生效）：开启后国内账号出站改用 5.3.8 客户端形态——版本号 5.3.8、UA 单段 `WorkBuddy/5.3.8`、`x-stainless-package-version` 6.25.0、不发 `X-Device-Token` 与 5.13.x 新增头（`X-Client-*`、`X-Agent-Type`、`X-Agent-Core`、`X-Feature-Module`、`X-Agent-Runtime`）、请求体不注入 `prompt_cache_key` 与 `extra_vars`（harnessMetadata），签到族 UA 回落 axios；登录站点版本/UA 同步切 5.3.8，桌面端上报三元组取 5.3.8 安装包（commit e9991e2b…）。国际版不受影响。
+
+### 镜像
+
+- `ghcr.io/jin66god/workbuddy2api:beta-cn-5.3.8`
+
 ## v1.32.1
 
 ### 修复

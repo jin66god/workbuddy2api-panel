@@ -14,6 +14,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/linguo2625469/workbuddy2api-panel/internal/auth"
@@ -82,6 +83,11 @@ const (
 	agentCoreValue         = "agent-cli"
 	featureModuleValue     = ""
 	featureModuleLocalTask = "local-task"
+
+	// 国内 5.3.8 老客户端形状（beta 对照开关）：5.3.8 的 UA 没有 CLI/ 段，
+	// 内置 openai-node SDK 版本为 6.25.0（5.13.x 是 7.39.0）。
+	legacyCNVersion = "5.3.8"
+	legacyCNSDKVer  = "6.25.0"
 )
 
 // AgentTypeMain / AgentTypeAuxiliary 供 ChatMeta.AgentType 使用：空串等价 main；
@@ -123,10 +129,28 @@ func (c *Client) clientVersionFor(a *auth.Auth) string {
 	if c != nil && c.ClientVersion != "" {
 		return c.ClientVersion
 	}
+	if c.legacyCN(a) {
+		return legacyCNVersion
+	}
 	if a != nil && a.IsGlobal() {
 		return defaultGlobalClientVersion
 	}
 	return defaultClientVersion
+}
+
+// legacyCNMode 进程级国内 5.3.8 老客户端形状开关（beta 对照，见 SetLegacyCN）。
+var legacyCNMode atomic.Bool
+
+// SetLegacyCN 打开/关闭国内 5.3.8 老客户端形状（beta 对照开关，只影响 CN）。
+// 桌面端指纹三元组（desktopTriple）没有 Client 接收者，靠这个进程级开关联动。
+func SetLegacyCN(on bool) { legacyCNMode.Store(on) }
+
+// legacyCN 是否走国内 5.3.8 老客户端形状（beta 对照开关，只影响 CN）。
+func (c *Client) legacyCN(a *auth.Auth) bool {
+	if a != nil && a.IsGlobal() {
+		return false
+	}
+	return legacyCNMode.Load() || (c != nil && c.LegacyCN)
 }
 
 // cliVersion 生效的 CLI 版本（CN 口径）：Client.CliVersion 非空则取之，否则内置
@@ -179,6 +203,10 @@ func (c *Client) injectClientIdentityHeaders(req *http.Request, a *auth.Auth) {
 	if a == nil {
 		return
 	}
+	// 国内 5.3.8 老客户端形状：5.3.8 没有 X-Client-* 三头。
+	if c.legacyCN(a) {
+		return
+	}
 	// 逃生开关：头集一旦被上游按新形态判定为异常，可以用 WB2_NO_CLIENT_IDENTITY=1
 	// 整体退回「只对齐版本号、不发这三头」的旧形态，不必回滚二进制。
 	if os.Getenv(noClientIdentityEnv) == "1" {
@@ -227,6 +255,10 @@ func uaBrandFor(a *auth.Auth) string {
 // 均为 `WorkBuddy/<ver> WorkBuddy/<ver> CLI/2.185.0`）；只有 RPC 族按 realm 分叉
 // （见 rpcUAFor / uaBrandFor）。
 func (c *Client) defaultWorkBuddyUAFor(a *auth.Auth) string {
+	if c.legacyCN(a) {
+		// 5.3.8 的 UA 只有单段 `WorkBuddy/5.3.8`（CLI 包里没有 WorkBuddy/ 串）。
+		return "WorkBuddy/" + legacyCNVersion
+	}
 	ver := c.clientVersionFor(a)
 	cli := c.cliVersionFor(a)
 	return "WorkBuddy/" + ver + " WorkBuddy/" + ver + " CLI/" + cli
@@ -239,6 +271,9 @@ func (c *Client) rpcUAFor(a *auth.Auth) string {
 	if c != nil && c.UserAgent != "" {
 		return c.UserAgent
 	}
+	if c.legacyCN(a) {
+		return "WorkBuddy/" + legacyCNVersion
+	}
 	ver := c.clientVersionFor(a)
 	brand := uaBrandFor(a)
 	return brand + "/" + ver + " " + brand + "/" + ver + " CLI/" + c.cliVersionFor(a)
@@ -246,6 +281,9 @@ func (c *Client) rpcUAFor(a *auth.Auth) string {
 
 // v3ProbeUA /v3/config 目录探测的 UA：RPC 三段式（真机 CN 5.13.2 / GL 5.13.4 形态）。
 func (c *Client) v3ProbeUA(a *auth.Auth) string {
+	if c.legacyCN(a) {
+		return "WorkBuddy/" + legacyCNVersion
+	}
 	ver := c.clientVersionFor(a)
 	brand := uaBrandFor(a)
 	return brand + "/" + ver + " " + brand + "/" + ver + " CLI/" + c.cliVersionFor(a)
@@ -267,6 +305,10 @@ func isCheckinPath(p string) bool {
 //	GL 5.13.4: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) WorkBuddyAI/5.13.4 workbuddy-ai/5.13.4 Chrome/138.0.7204.251 Electron/37.10.3 Safari/537.36
 func (c *Client) checkinUA(a *auth.Auth) string {
 	if c == nil || c.attributionClientName() == "SaaS" {
+		return ""
+	}
+	if c.legacyCN(a) {
+		// 5.3.8 早于 5.12.0 的签到 UA 切换，签到族仍走 billingUA（axios）。
 		return ""
 	}
 	ver := c.clientVersionFor(a)
@@ -306,6 +348,10 @@ func (c *Client) billingUA(a *auth.Auth) string {
 
 // injectDeviceToken 在 req 注入 X-Device-Token 头（仅当取到非空 token）。
 func (c *Client) injectDeviceToken(req *http.Request, a *auth.Auth) {
+	// 国内 5.3.8 老客户端形状：5.3.8 没有图灵盾 SDK，不发 X-Device-Token。
+	if c.legacyCN(a) {
+		return
+	}
 	// 已知企业 / iOA 账号按官方客户端口径不发送 X-Device-Token（登录与刷新链路同）。
 	if a != nil && a.IsEnterprise() {
 		return
@@ -509,11 +555,13 @@ func (c *Client) ChatHeaders(req *http.Request, a *auth.Auth, clientIP string, m
 	}
 	c.injectConversationHeaders(req, uid, meta)
 	// SDK / agent 段指纹头（x-stainless-* / x-agent-type / x-agent-intent）。
-	c.injectClientSDKHeaders(req, meta.AgentType)
+	c.injectClientSDKHeaders(req, a, meta.AgentType)
 	// X-CodeBuddy-Request：真机仅 chat 携带。
 	c.injectCodeBuddyRequest(req)
-	// X-Agent-Runtime：桌面端本地对话恒为 local-agent。
-	req.Header.Set("X-Agent-Runtime", agentRuntimeLocal)
+	// X-Agent-Runtime：桌面端本地对话恒为 local-agent（5.3.8 没有该头）。
+	if !c.legacyCN(a) {
+		req.Header.Set("X-Agent-Runtime", agentRuntimeLocal)
+	}
 	// baggage：W3C 传播头，与同请求的会话 ID 保持一致。
 	c.injectBaggage(req, meta)
 }
@@ -603,19 +651,30 @@ func (c *Client) injectConversationHeaders(req *http.Request, uid string, meta C
 
 // injectClientSDKHeaders 注入 x-stainless-* 与 x-agent-* 两族出站头。
 // 仅在 chat 路径调用（billing / checkin 等 REST 域没有真机对照证据，不臆造）。
-func (c *Client) injectClientSDKHeaders(req *http.Request, agentType string) {
+func (c *Client) injectClientSDKHeaders(req *http.Request, a *auth.Auth, agentType string) {
 	if agentType == "" {
 		agentType = agentTypeMain
 	}
-	req.Header.Set("X-Agent-Type", agentType)
+	legacy := c.legacyCN(a)
+	sdkVer := clientSDKVer
+	if legacy {
+		// 5.3.8 内置 openai-node 6.25.0；也没有 X-Agent-Type / X-Agent-Core /
+		// X-Feature-Module（这三头 5.13.x CLI 才有）。
+		sdkVer = legacyCNSDKVer
+	} else {
+		req.Header.Set("X-Agent-Type", agentType)
+	}
 	req.Header.Set("X-Agent-Intent", agentIntentCraft)
 	req.Header.Set("x-stainless-lang", clientLang)
-	req.Header.Set("x-stainless-package-version", clientSDKVer)
+	req.Header.Set("x-stainless-package-version", sdkVer)
 	req.Header.Set("x-stainless-os", clientOS)
 	req.Header.Set("x-stainless-arch", clientArch)
 	req.Header.Set("x-stainless-runtime", clientRuntime)
 	req.Header.Set("x-stainless-runtime-version", clientNodeVer)
 	req.Header.Set("x-stainless-retry-count", "0")
+	if legacy {
+		return
+	}
 	// 5.13.x CLI 的 ModelProvider 给每条模型请求无条件写的两个头。
 	req.Header.Set("X-Agent-Core", agentCoreValue)
 	fm := featureModuleValue

@@ -1075,6 +1075,11 @@ type Client struct {
 	// 空 = 旧行为：X-Product="SaaS"，不设 X-IDE-*（向后兼容，不突变归因）。
 	ClientName string
 
+	// LegacyCN 国内 5.3.8 老客户端形状（beta 对照开关，默认 false）：CN 出站改用
+	// 5.3.8 形态（版本号 5.3.8、UA 单段 WorkBuddy/5.3.8、x-stainless 6.25.0），
+	// 不发 X-Device-Token 与 5.13.x 才有的头。global 不受影响。
+	LegacyCN bool
+
 	// PassthroughIP 是否透传客户端 IP 给上游（X-Forwarded-For/X-Real-IP 首段）。
 	// 缺省 false（反代安全边界）；handler 在 chat 路径按请求把 clientIP 传入 ChatStream。
 	PassthroughIP bool
@@ -1302,10 +1307,14 @@ func (c *Client) prepareBody(body []byte, realm, uid, conversationID, promptCach
 	body = PrepareBodyOptWithRounds(body, c.SanitizeFingerprints.Load(), efforts, defs, int(c.KeepRecentRounds.Load()))
 	// prompt_cache_key 注入（P0 费用优化，费用降 ~17×）：按账号隔离的稳定缓存键，
 	// 让同一客户端对同一账号的连续请求命中上游前缀缓存。
-	body = InjectPromptCacheKeyWith(body, uid, conversationID, promptCacheKey)
+	// 国内 5.3.8 老客户端形状：5.3.8 CLI 没有 prompt_cache_key 字段，跳过注入。
+	legacyCN := realmKey(realm) != "global" && (legacyCNMode.Load() || (c != nil && c.LegacyCN))
+	if !legacyCN {
+		body = InjectPromptCacheKeyWith(body, uid, conversationID, promptCacheKey)
+	}
 	// 客户端形态字段（cache_retention / reasoning_summary / extra_vars）：
 	// 放在 effort 归一与 thinking 注入之后（reasoning_summary 的判据要看最终档位）。
-	body = injectClientExtrasBody(body, c.cliVersionForRealm(realm), conversationID, uid)
+	body = injectClientExtrasBody(body, c.cliVersionForRealm(realm), conversationID, uid, legacyCN)
 	return body
 }
 
