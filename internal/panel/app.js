@@ -1477,6 +1477,7 @@ const CFG_MAP = {
   cost_explore_interval: ['pool', 'cost_explore_interval'], balance_window: ['pool', 'balance_window'],
   credit_floor: ['pool', 'credit_floor'],
   prefer_expiring: ['pool', 'prefer_expiring'], expiring_soon: ['pool', 'expiring_soon'],
+  free_quota_credit_fallback: ['pool', 'free_quota_credit_fallback'],
   soft_rate: ['cooldown', 'soft_rate'], soft_rate_max: ['cooldown', 'soft_rate_max'],
   breaker_cooldown: ['pool', 'breaker_cooldown'], breaker_cooldown_max: ['pool', 'breaker_cooldown_max'],
   idle_weight_per_hour: ['pool', 'idle_weight_per_hour'], idle_weight_max: ['pool', 'idle_weight_max'],

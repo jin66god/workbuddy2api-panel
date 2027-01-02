@@ -92,6 +92,9 @@ type Config struct {
 	// 来自 logging.request_archive_context（缺省 false）：提示词是用户数据，
 	// 默认不落盘。热生效，经 livecfg 快照。
 	RecordContext bool
+
+	// FreeQuotaCreditFallback 限免积分兜底（Live 为 nil 的裸用/测试路径使用）。
+	FreeQuotaCreditFallback bool
 }
 
 // loadLive 返回当前运行期快照；Live 为 nil 时用静态字段合成。
@@ -100,11 +103,12 @@ func (h *Handler) loadLive() livecfg.Snapshot {
 		return h.cfg.Live.Load()
 	}
 	return livecfg.Snapshot{
-		APIKey:           h.cfg.APIKey,
-		SoftCooldown:     h.cfg.SoftCooldown,
-		RecordClientInfo: h.cfg.RecordClientInfo,
-		RecordContext:    h.cfg.RecordContext,
-		HiddenModels:     livecfg.NormalizeHiddenModels(h.cfg.ModelsHidden),
+		APIKey:                  h.cfg.APIKey,
+		SoftCooldown:            h.cfg.SoftCooldown,
+		RecordClientInfo:        h.cfg.RecordClientInfo,
+		RecordContext:           h.cfg.RecordContext,
+		FreeQuotaCreditFallback: h.cfg.FreeQuotaCreditFallback,
+		HiddenModels:            livecfg.NormalizeHiddenModels(h.cfg.ModelsHidden),
 	}
 }
 
@@ -203,6 +207,8 @@ type Handler struct {
 	// gw401 并发网关 401 合并（gateway401.go）：同账号并发在途请求同时吃 401 时
 	// 只做一次 refresh 求证、只计一次 session dead。进程内状态、重启清零。
 	gw401 gateway401Gate
+	// freeQuotaNeg 国内版限免模型积分授权兜底的不可授权/失败短期负缓存（free_quota.go）。
+	freeQuotaNeg freeQuotaNegCache
 }
 
 // NewHandler 构建 handler。
@@ -1302,7 +1308,19 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	chatMeta.TraceID = r.Header.Get("X-Trace-ID")
 
-	for i := 0; i < h.cfg.MaxRotate; i++ {
+	// 限免积分兜底状态（free_quota.go）：仅 pool.free_quota_credit_fallback=true 时启用。
+	// freeQuotaSignals 记录本请求从 6004/6023 错误体解析出的授权信号；freeQuotaAuthorized 记录
+	// 已由本次请求授权续用的号（授权后立刻再撞限额 → 写负缓存防空转）；nonRateFailed 记录
+	// 非限流原因失败的号（兜底候选必须跳过它们）。
+	var freeQuotaSignals map[string]upstream.FreeQuotaLimitSignal
+	freeQuotaAttempted := map[string]bool{}
+	var freeQuotaAuthorized map[string]bool
+	var nonRateFailed map[string]bool
+	freeQuotaFallbackUsed := false
+	freeQuotaExtraTurnAdded := false
+	maxRotate := h.cfg.MaxRotate
+
+	for i := 0; i < maxRotate; i++ {
 		// 剩余预算检查（P0）：客户端 deadline 是整条请求的预算，上一跳花光后
 		// 再发一跳注定被取消，用户只会拿到无信息量的 499。这里提前止损回 504。
 		// budget>0 时同时收敛「等响应头」的时长（见 ChatMeta.HeaderBudget）。
@@ -1316,6 +1334,7 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 		// 选号：粘性号优先（PickByUIDForModel 已校验该模型可用性 + 在途未满），否则普通轮换。
 		var acct *auth.Auth
+		canFreeQuotaFallback := !freeQuotaFallbackUsed && h.canTryFreeQuotaCreditFallback(pinned, bareModel, realm) && r.Context().Err() == nil
 		if pinned != "" {
 			// 测活：不管冷却、禁用，就用这个号，失败了也不换号。
 			if acct = h.cfg.Pool.AuthByUID(pinned); acct == nil || i > 0 {
@@ -1344,14 +1363,19 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		if acct == nil {
 			// 模型感知 + realm 感知选号：模型非空时启用 6004 模型级冷却豁免
 			// （healthyForModel），realm 谓词过滤跨域账号；auto 非免费优先时为合并池。
+			// 开启限免积分兜底时先只选健康号，避免个别处于 WAF/熔断的冷却号抢在健康受限号的积分兜底前被捞出试探。
+			pickFn := h.cfg.Pool.PickExcludingForRealm
+			if canFreeQuotaFallback {
+				pickFn = h.cfg.Pool.PickHealthyExcludingForRealm
+			}
 			if !autoRealm {
-				acct = h.cfg.Pool.PickExcludingForRealm(tried, bareModel, realm)
+				acct = pickFn(tried, bareModel, realm)
 			} else {
 				// auto：先首选免费域（pickRealm，可为空），选不到号或只挑到该域 hidden
 				// 号时回落两域合并池；一旦进入合并池 pickRealm 固定为 ""，后续轮次不再切回。
 				for _, candRealm := range []string{pickRealm, ""} {
 					for {
-						acct = h.cfg.Pool.PickExcludingForRealm(tried, bareModel, candRealm)
+						acct = pickFn(tried, bareModel, candRealm)
 						if acct == nil {
 							break
 						}
@@ -1367,6 +1391,23 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 					pickRealm = ""
 					log.Printf("INFO: [server] auto route: model=%s 首选免费域暂不可选，本请求回落合并池", bareModel)
 				}
+			}
+		}
+		if acct == nil && canFreeQuotaFallback {
+			// 全池免费额度账号均已耗尽或受限：若显式开启了 pool.free_quota_credit_fallback，
+			// 在满足积分保底的健康国内版受限号中尝试调用官方 /v2/chat/rate-limit/authorize 改用积分续用。
+			forbiddenSkip := mergeSkipMap(nil, nonRateFailed)
+			if cand := h.tryFreeQuotaCreditFallback(r.Context(), bareModel, forbiddenSkip, freeQuotaAttempted, freeQuotaSignals); cand != nil {
+				freeQuotaFallbackUsed = true
+				if freeQuotaAuthorized == nil {
+					freeQuotaAuthorized = map[string]bool{}
+				}
+				freeQuotaAuthorized[cand.UID] = true
+				delete(tried, cand.UID)
+				acct = cand
+			} else {
+				// 无可授权候选（或全部低于保底/不可授权）时再回退到既有的全冷却最早到期兜底。
+				acct = h.cfg.Pool.PickEarliestExpiryExcludingForRealm(tried, bareModel, realm)
 			}
 		}
 		if acct == nil {
@@ -1999,6 +2040,21 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			// 要求原文全量）+ Kind/RetryAfter（末端映射与冷却时长共用）。
 			lastErr = &upstream.Error{Kind: kind, Status: status, Msg: string(respBody), RetryAfter: uerr.RetryAfter}
 			h.applyErrorPolicyFor(acct, acct.UID, kind, string(respBody), bareModel, uerr)
+			isFreeQuotaRateErr := kind == upstream.ErrSoftRate && upstream.IsFreeQuotaRateLimit(string(respBody))
+			if isFreeQuotaRateErr {
+				if freeQuotaSignals == nil {
+					freeQuotaSignals = map[string]upstream.FreeQuotaLimitSignal{}
+				}
+				freeQuotaSignals[acct.UID] = upstream.ParseFreeQuotaLimitSignal(string(respBody))
+				if freeQuotaAuthorized[acct.UID] {
+					h.noteFreeQuotaPostAuthRateLimit(acct.UID, bareModel)
+				}
+			} else {
+				if nonRateFailed == nil {
+					nonRateFailed = map[string]bool{}
+				}
+				nonRateFailed[acct.UID] = true
+			}
 			fail(acct.UID)
 			// 12153 止损熔断门：这一跳刚触发/命中熔断（applyErrorPolicyFor 里已记账），
 			// 立即终止轮转，不再把同域剩余健康号逐个送去撞同一堵墙。
@@ -2014,6 +2070,13 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			// 加重风控。账号级软冷却已在上方 applyErrorPolicy 照常记账。
 			if kind == upstream.ErrWafBlock && h.wafIP.noteWaf(acct.UID) {
 				break
+			}
+			// 若本轮最后一跳撞上非瞬时模型限额（6000/6003/6004/6007/6008/6023），且开启了限免积分授权兜底、
+			// 本请求尚未触发兜底，多给 1 跳进入下一轮选号/兜底分支（避免 maxRotate=1 或全池刚好试满时漏掉授权重试）。
+			if isFreeQuotaRateErr && i == maxRotate-1 && !freeQuotaFallbackUsed && !freeQuotaExtraTurnAdded &&
+				h.canTryFreeQuotaCreditFallback(pinned, bareModel, realm) && r.Context().Err() == nil {
+				maxRotate++
+				freeQuotaExtraTurnAdded = true
 			}
 			if !rotateBackoff(i, r.Context()) {
 				break // ctx 取消：终止轮转（分类错误换号退避）
@@ -2080,6 +2143,9 @@ func (h *Handler) chatCompletions(w http.ResponseWriter, r *http.Request) {
 				// 整个会话钉在它身上，后续每轮都失败。
 				kind := upstream.FrameKind(errFrame)
 				h.applyErrorPolicyFor(acct, acct.UID, kind, errFrame, bareModel, nil)
+				if freeQuotaAuthorized[acct.UID] && kind == upstream.ErrSoftRate && upstream.IsFreeQuotaRateLimit(errFrame) {
+					h.noteFreeQuotaPostAuthRateLimit(acct.UID, bareModel)
+				}
 				st.status = http.StatusServiceUnavailable
 				st.outcome = reqlog.OutcomeStreamError
 				log.Printf("WARN: [server] stream acct=%s model=%s: upstream error frame kind=%s payload=%s",

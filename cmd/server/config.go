@@ -351,6 +351,10 @@ type Config struct {
 		// tier 0（免费）/ tier 1（无观测）不受限；签到回血越过 floor 自动恢复。
 		// 默认 0 = 关闭；负值钳 0。
 		CreditFloor int64 `json:"credit_floor"`
+		// FreeQuotaCreditFallback 国内版限免模型全池触发 6004 / 6023 限额后，是否对满足积分保底的健康国内版账号
+		// 调用官方 POST /v2/chat/rate-limit/authorize 授权消耗积分续用（至 reset_at 自动切回免费）。
+		// 默认 false（关闭，避免意外消耗账户积分）；保存即生效（热生效）。
+		FreeQuotaCreditFallback bool `json:"free_quota_credit_fallback"`
 	} `json:"pool"`
 
 	SessionSticky struct {
@@ -690,6 +694,11 @@ func applyEnv(c *Config) {
 	if v := os.Getenv("WB2A_PREFER_EXPIRING"); v != "" {
 		if b, err := strconv.ParseBool(v); err == nil {
 			c.Pool.PreferExpiring = b
+		}
+	}
+	if v := os.Getenv("WB2A_FREE_QUOTA_CREDIT_FALLBACK"); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.Pool.FreeQuotaCreditFallback = b
 		}
 	}
 	if v := os.Getenv("WB2A_DNS"); v != "" {

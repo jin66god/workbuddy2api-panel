@@ -37,7 +37,7 @@ import (
 )
 
 // appVersion 网关版本（fork 版：面板 + 任务体系），透出到 /panel/api/overview。
-const appVersion = "1.33.0-beta.1-panel"
+const appVersion = "1.33.0-beta.2-panel"
 
 // insecureKeyWarning 空 api_key = 完全不鉴权（httpauth.VerifyBearer 对空 key 恒放
 // 行），样例占位符 test_key = 人尽皆知的弱密钥；叠加非回环监听（缺省 ":7863" 绑
@@ -312,17 +312,21 @@ func main() {
 	if cfg.Schedule.IncludeDisabledInTasks {
 		log.Printf("保号任务覆盖禁用账号（schedule.include_disabled_in_tasks=true）：禁用号仍签到 / 活跃 / 保活 / 刷新余额，但不参与选号")
 	}
+	if cfg.Pool.FreeQuotaCreditFallback {
+		log.Printf("限免积分兜底已启用（pool.free_quota_credit_fallback=true）：国内版限免模型全池触发 6004/6023 限额后，自动对满足积分保底的账号申请消耗积分续用")
+	}
 
 	// 管理面板日志镜像：标准 log（stderr）与 chat 表格日志（stdout）双路复制进
 	// 面板环形缓冲，供 /panel/api/logs 读取；控制台输出行为完全不变。
 	// live 承载可热改字段（api_key/soft_rate/脱敏开关），面板保存配置时在线替换。
 	live := livecfg.New(livecfg.Snapshot{
-		APIKey:               cfg.APIKey,
-		SoftCooldown:         cfg.SoftRateDur,
-		SanitizeFingerprints: cfg.Features.SanitizeBlacklistFingerprints,
-		RecordClientInfo:     cfg.Logging.RequestClientInfo,
-		RecordContext:        cfg.Logging.RequestArchiveContext,
-		HiddenModels:         livecfg.NormalizeHiddenModels(cfg.Models.Hidden),
+		APIKey:                  cfg.APIKey,
+		SoftCooldown:            cfg.SoftRateDur,
+		SanitizeFingerprints:    cfg.Features.SanitizeBlacklistFingerprints,
+		RecordClientInfo:        cfg.Logging.RequestClientInfo,
+		RecordContext:           cfg.Logging.RequestArchiveContext,
+		HiddenModels:            livecfg.NormalizeHiddenModels(cfg.Models.Hidden),
+		FreeQuotaCreditFallback: cfg.Pool.FreeQuotaCreditFallback,
 	})
 	// 用量记录器：与 state 文件同目录，随 state_file 配置一起搬移。
 	// datapath 由 state 文件路径推出，避免再加一个配置项。
@@ -634,12 +638,13 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 
 	// 4) 热应用：能立即生效的字段全部应用，并列出仍需重启的字段。
 	live.Store(livecfg.Snapshot{
-		APIKey:               newCfg.APIKey,
-		SoftCooldown:         newCfg.SoftRateDur,
-		SanitizeFingerprints: newCfg.Features.SanitizeBlacklistFingerprints,
-		RecordClientInfo:     newCfg.Logging.RequestClientInfo,
-		RecordContext:        newCfg.Logging.RequestArchiveContext,
-		HiddenModels:         livecfg.NormalizeHiddenModels(newCfg.Models.Hidden),
+		APIKey:                  newCfg.APIKey,
+		SoftCooldown:            newCfg.SoftRateDur,
+		SanitizeFingerprints:    newCfg.Features.SanitizeBlacklistFingerprints,
+		RecordClientInfo:        newCfg.Logging.RequestClientInfo,
+		RecordContext:           newCfg.Logging.RequestArchiveContext,
+		HiddenModels:            livecfg.NormalizeHiddenModels(newCfg.Models.Hidden),
+		FreeQuotaCreditFallback: newCfg.Pool.FreeQuotaCreditFallback,
 	})
 	up.SanitizeFingerprints.Store(newCfg.Features.SanitizeBlacklistFingerprints)
 	// 设备令牌来源配置热生效：保存即替换（含国际版开关）并立即清文件读取缓存。

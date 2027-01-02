@@ -1369,6 +1369,11 @@ legend { font-size: 12px; color: var(--ink-3); font-weight: 600; padding-bottom:
             <div class="hint" style="margin-top:6px">
               勾选后：只要池里还有「到期窗口内有正余额积分」的可用账号，本轮调度就只用这些账号——<b>优先于模型成本分层</b>（免费号让位，先把要过期的用掉）；三种策略（加权随机 / 轮询 / 顺序耗尽）都生效。快过期账号的积分耗尽或批次过期后，自动回到其余账号。余额低于「积分保底」的账号仍不接收费模型，避免打穿账号。
             </div>
+            <div class="switch" style="margin-top:10px"><span class="lb">限流时尝试使用积分</span>
+              <input type="checkbox" name="free_quota_credit_fallback"></div>
+            <div class="hint" style="margin-top:6px">
+              勾选后：国内版限免模型（如 deepseek-v4.1-flash）全池免费额度用完、且池内已无健康免费号时，自动为满足「积分保底」的国内版账号调用官方授权改用积分继续使用，次日重置自动切回免费；池内仍有健康免费号时不会触发。默认关闭，避免意外消耗积分；保存即热生效。
+            </div>
           </div>
         </div>
 

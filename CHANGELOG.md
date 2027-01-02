@@ -1,3 +1,19 @@
+## v1.33.0-beta.2
+
+### 新增
+
+- **国内版限免模型耗尽积分授权兜底**（`pool.free_quota_credit_fallback`，默认 `false`，环境变量 `WB2A_FREE_QUOTA_CREDIT_FALLBACK`，保存即热生效）：面板「配置 → 账号池与流量治理 → 选号权重 → 限流时尝试使用积分」开启后，国内版限免模型（如 `cn:deepseek-v4.1-flash`）全池免费额度耗尽、且池内已无健康免费号时，自动对满足「积分保底」的国内版账号调用官方 `POST /v2/chat/rate-limit/progress` 与 `POST /v2/chat/rate-limit/authorize` 授权改用积分续用，并原位重试当前请求；授权周期内锁定收费层与积分保底，至上游 `reset_at` 自动切回免费。池内仍有健康免费号时不会触发。
+- **6023（`CraftRateMergedLimit`）按模型限额识别**：与 6003/6004/6007/6008 同属非瞬时按模型限免/额度上限，纳入按模型冷却；支持解析 5.14.x 错误体里的结构化 `reset_at` / `resetAt` / `quota.reset_at`（秒与毫秒）作为重置时刻。
+- **限免授权错误体信号解析**：识别 `LIMIT_AUTHORIZE`、`actions: authorizeContinue`、`quota.status`（`pending_auth` / `exhausted` / `authorized` / `normal`），明确不可授权时写短期负缓存，避免反复空刷官方接口。
+
+### 修复
+
+- **旧状态恢复测试改用动态未来冷却截止时刻**：`TestLoadLegacyStateFile` 原先把冷却截止写死在 2027-01-01，过期后断言失败；改为动态未来 24 小时，消除时间依赖。
+
+### 镜像
+
+- `ghcr.io/jin66god/workbuddy2api:1.33.0-beta.2`
+
 ## v1.33.0-beta.1
 
 ### 新增

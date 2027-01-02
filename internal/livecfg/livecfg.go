@@ -21,7 +21,10 @@ type Snapshot struct {
 	SanitizeFingerprints bool          // 出站请求体指纹脱敏
 	RecordClientInfo     bool          // 请求日志是否记录调用来源（客户端 IP / UA）
 	RecordContext        bool          // 请求日志是否记录会话上下文（提示词；缺省关）
-	HiddenModels         map[string]struct{} // 精确隐藏的模型 id（已归一化为 "cn:x"/"global:x" 全量形式）；nil = 不隐藏
+	// FreeQuotaCreditFallback 国内版限免模型全池触发 6004 / 6023 限额后，是否对满足积分保底的健康国内版账号
+	// 调用官方 POST /v2/chat/rate-limit/authorize 授权消耗积分续用（pool.free_quota_credit_fallback，默认 false，热生效）。
+	FreeQuotaCreditFallback bool
+	HiddenModels            map[string]struct{} // 精确隐藏的模型 id（已归一化为 "cn:x"/"global:x" 全量形式）；nil = 不隐藏
 }
 
 // Holder 原子持有当前快照。

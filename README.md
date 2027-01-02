@@ -533,6 +533,7 @@ curl -s http://localhost:7863/v1/search/messages \
 | `pool.strategy.merged` | `weighted_random` | 合并池调度策略（`auto:` 合并模式 / 未指定域的选号，如联网搜索）：`weighted_random` / `round_robin` / `sequential_exhaust`；默认加权随机，热生效 |
 | `pool.account_order.domestic` / `international` | `[]` | 对应地区的 UID 优先顺序；未列出账号按 UID 排序追加；只用于轮询和顺序耗尽 |
 | `pool.prefer_expiring` | `true` | **快过期积分优先（硬优先，先于成本分层）**：只要池内还有「`expiring_soon` 窗口内有正余额批次」的可用账号，本轮调度就只在它们中间选——即使它们是收费层、池里有免费号，也先清快过期的（省下的积分到期同样归零）；三种策略均生效。快过期账号清空后自动回到全量。健康 / 积分保底 / 在途过滤仍在最前：触底号不接收费模型 |
+| `pool.free_quota_credit_fallback` | `false` | **限免耗尽消耗积分兜底（热生效，仅国内版）**：开启后仍优先用完池内健康免费号；仅当全池已无健康免费号时，为满足积分保底的国内版受限号调用官方 `/v2/chat/rate-limit/progress` 与 `/v2/chat/rate-limit/authorize` 授权改用积分续用至 `reset_at` 自动切回免费，并原位重试当前请求。面板「配置 → 账号池与流量治理 → 选号权重 → 限流时尝试使用积分」同步入口；环境变量 `WB2A_FREE_QUOTA_CREDIT_FALLBACK` |
 | `pool.expiring_soon` | `168h` | 快过期加权窗口：仅窗口内仍有有效批次的账号命中上述 ×3；窗口开大 → 命中账号变多、偏好被稀释；留空或 `0` 关闭 |
 | `session_sticky.enabled` | `true` | 会话粘性路由开关 |
 | `session_sticky.ttl` | `30m` | 会话绑定 TTL（滚动续期） |
